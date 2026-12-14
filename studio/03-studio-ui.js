@@ -63,9 +63,11 @@
     wardrobe: 'Studio gear goes into your Riff City wardrobe. Whatever you wear here, you still have on when you go back to the city map.',
     songsHeading: 'Or open one of your Riff City songs as a separate session version',
     songsOriginal: 'The original in your Riff City music stays exactly as it is.',
+    outfit: 'in their Riff City outfit',
   };
   S.text = (k) => (S.host && S.host.text && S.host.text[k]) || TEXT[k];
 
+  let soundWatch = null, offAudioState = null, soundArmed = false;
   S.mount = (el, host) => {
     S.host = host;
     const loaded = host.venue.load('studio');
@@ -95,11 +97,30 @@
     if (!raf) raf = requestAnimationFrame(tick);
     // The first tap anywhere starts the audio engine, so sounds can be prepared before Play is pressed.
     root.addEventListener('pointerdown', () => A.start(), { once: true, capture: true });
+    // iPhone: a call, Siri or switching apps can pause the sound engine ('interrupted'). When the page is
+    // back, try to resume; if the browser wants a tap first, ask for one and resume on the next tap.
+    if (soundWatch) document.removeEventListener('visibilitychange', soundWatch);
+    if (offAudioState) offAudioState();
+    soundWatch = () => {
+      if (document.hidden || !A.ctx || A.running() || !root) return;
+      A.resume();
+      setTimeout(() => {
+        if (document.hidden || A.running() || !root || soundArmed) return;
+        soundArmed = true;
+        ui.toast('Tap anywhere to turn the sound back on.');
+        root.addEventListener('pointerdown', () => { soundArmed = false; A.start(); }, { once: true, capture: true });
+      }, 300);
+    };
+    document.addEventListener('visibilitychange', soundWatch);
+    offAudioState = S.bus.on('audio:state', soundWatch);
     if (note) setTimeout(() => ui.toast(note, 'warn'), 50);
     S.go('lobby');
     if (S.firstVisit && !S.readOnly) S.persist();
   };
   S.unmount = () => {
+    if (soundWatch) { document.removeEventListener('visibilitychange', soundWatch); soundWatch = null; }
+    if (offAudioState) { offAudioState(); offAudioState = null; }
+    soundArmed = false;
     leaveScreen();
     A.stopAll();
     cancelAnimationFrame(raf); raf = 0;
@@ -225,7 +246,18 @@
       h('div.its-dialog-body', body),
       actions && actions.length ? h('div.its-dialog-actions', actions) : null);
     const shade = h('div.its-shade', { onclick: (e) => { if (e.target === shade) ui.closeDialog(); } }, panel);
-    const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); ui.closeDialog(); } };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); ui.closeDialog(); return; }
+      if (e.key !== 'Tab') return;
+      // Keep keyboard focus inside the open dialog (it is modal).
+      const f = Array.from(panel.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+        .filter((x) => !x.disabled && !x.hidden && x.getClientRects().length);
+      if (!f.length) { e.preventDefault(); return; }
+      const first = f[0], last = f[f.length - 1];
+      if (!panel.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
     document.addEventListener('keydown', onKey, true);
     (root || document.body).appendChild(shade);
     openDlg = { shade, onKey, prev, onClose };
@@ -251,7 +283,7 @@
   ui.player = (size) => {
     const c = S.host.character();
     const s = size || 90;
-    return svg(`<svg class="its-player-fig" viewBox="0 0 100 160" width="${s}" height="${Math.round(s * 1.6)}" role="img" aria-label="${S.esc(c.name)} in their Riff City outfit">${ui.figure(c.look, S.host.wardrobe.wornStudio())}</svg>`);
+    return svg(`<svg class="its-player-fig" viewBox="0 0 100 160" width="${s}" height="${Math.round(s * 1.6)}" role="img" aria-label="${S.esc(c.name)} ${S.esc(S.text('outfit'))}">${ui.figure(c.look, S.host.wardrobe.wornStudio())}</svg>`);
   };
   ui.say = (who, text, opts) => {
     const p = S.PEOPLE[who];
@@ -693,7 +725,7 @@
       },
       met: (gid) => Boolean(goals.get(gid) && goals.get(gid).met),
       say: (who, text) => { const n = ui.say(who, text); stage.appendChild(n); return n; },
-      player: (name) => A.player(id + ':' + (name || 'main')),
+      player: (name) => { const pl = A.player(id + ':' + (name || 'main')); ui.onLeave(() => pl.dispose()); return pl; },
       get assist() { return sl.settings.assist; },
       onAssist(fn) { assistFns.add(fn); fn(sl.settings.assist); },
       flag(fid) { if (S.save.flag(sl, fid)) { const got = S.save.settle(sl); ui.announceRewards(got); S.persist(); } },

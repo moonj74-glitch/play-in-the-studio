@@ -330,7 +330,8 @@
   // Context, mix bus and listening volume
   // ---------------------------------------------------------------------------
   A.start = () => {
-    if (A.ctx) { if (A.ctx.state === 'suspended') A.ctx.resume(); return A.ctx; }
+    // Any state but running (iOS Safari uses 'interrupted' after a call, Siri or backgrounding) gets a resume.
+    if (A.ctx) { if (A.ctx.state !== 'running' && A.ctx.state !== 'closed') A.resume(); return A.ctx; }
     try {
       // iPhone: play through the ringer/silent switch like a music app (Safari 17+).
       try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* older Safari */ }
@@ -350,11 +351,18 @@
     A.listen.connect(ctx.destination);
     A.sink = ctx.createGain(); A.sink.gain.value = 0; A.sink.connect(ctx.destination);
     A.anL.connect(A.sink); A.anR.connect(A.sink);
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state === 'suspended') A.resume();
+    try { ctx.addEventListener('statechange', () => S.bus.emit('audio:state', { state: ctx.state })); } catch (e) { /* older Safari */ }
     S.bus.emit('audio:ready');
     setTimeout(A.warmUp, 600);
     return ctx;
   };
+  // Resume quietly: older Safari returns no promise, and a refused resume just waits for the next tap.
+  A.resume = () => {
+    if (!A.ctx) return;
+    try { const pr = A.ctx.resume(); if (pr && pr.catch) pr.catch(() => {}); } catch (e) { /* waits for a tap */ }
+  };
+  A.running = () => Boolean(A.ctx && A.ctx.state === 'running');
   // Prepare every artist's take and instrument part in idle moments, one at a time, so the first
   // press of Play never waits for synthesis (most noticeable on phones).
   A.warmUp = () => {
@@ -403,7 +411,7 @@
 
   const readLevel = (an) => {
     if (!an) return -90;
-    const d = new Float32Array(an.fftSize);
+    const d = (an._buf && an._buf.length === an.fftSize) ? an._buf : (an._buf = new Float32Array(an.fftSize));
     an.getFloatTimeDomainData(d);
     let s = 0;
     for (let i = 0; i < d.length; i++) s += d[i] * d[i];
@@ -616,6 +624,8 @@
         if (!quiet) S.bus.emit('audio:stop', { player: name });
       },
       elapsed() { return cur && A.ctx ? A.ctx.currentTime - cur.started : 0; },
+      // Stop and forget this player (called when its screen is left, so players don't pile up).
+      dispose() { p.stop(true); allPlayers.delete(p); },
     };
     allPlayers.add(p);
     return p;
