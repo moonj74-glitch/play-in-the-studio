@@ -33,7 +33,7 @@
 .its .small { font-size: 0.88rem; }
 .its .its-muted { color: var(--ink-2); }
 .its .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-.its .its-eyebrow { font-family: var(--mono); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink-2); margin: 0 0 4px; }
+.its .its-eyebrow { font-family: var(--mono); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink-2); margin: 0 0 4px; }
 .its [hidden] { display: none !important; }
 .its .its-assist-only { display: none; }
 .its.assist .its-assist-only { display: block; }
@@ -94,7 +94,7 @@
 .its-say.talkback .its-portrait { background: var(--tint-pink); }
 .its-bubble { background: var(--card); border: 2px solid var(--ink); border-radius: 8px; padding: 10px 14px; flex: 1; min-width: 0; }
 .its-bubble p:last-child { margin-bottom: 0; }
-.its-who { font-family: var(--mono); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
+.its-who { font-family: var(--mono); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-2); }
 .its-tb { background: var(--rec); color: #fff; padding: 1px 6px; border-radius: 3px; font-weight: 700; }
 
 /* Controls */
@@ -120,7 +120,7 @@
 .its-meter-bar i { display: block; height: 100%; width: 0; background: var(--mint); }
 .its-meter.hot .its-meter-bar i { background: var(--sun); }
 .its-meter.gr .its-meter-bar i { background: var(--pink); }
-.its-meter-val { font-family: var(--mono); font-size: 0.78rem; text-align: right; }
+.its-meter-val { font-family: var(--mono); font-size: 0.8rem; text-align: right; }
 .its-wave { width: 100%; height: auto; max-height: 70px; background: var(--soft); border: 2px solid var(--ink); border-radius: 4px; display: block; }
 
 /* Scenes */
@@ -152,8 +152,8 @@
 .its-card.done { background: var(--tint-mint); }
 .its-card h3 { margin: 4px 0 0; }
 .its-card-top { display: flex; justify-content: space-between; align-items: center; }
-.its-chip { font-family: var(--mono); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; border: 2px solid var(--ink); border-radius: 3px; padding: 1px 6px; background: var(--tint-blue); }
-.its-new { font-family: var(--mono); font-size: 0.72rem; color: var(--pink); font-weight: 700; }
+.its-chip { font-family: var(--mono); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.08em; border: 2px solid var(--ink); border-radius: 3px; padding: 1px 6px; background: var(--tint-blue); }
+.its-new { font-family: var(--mono); font-size: 0.8rem; color: var(--pink); font-weight: 700; }
 .its-done { font-family: var(--mono); font-size: 0.8rem; color: var(--mint); font-weight: 700; }
 .its-card-req { font-size: 0.9rem; font-style: italic; flex: 1; }
 .its-card .btn { align-self: flex-start; }
