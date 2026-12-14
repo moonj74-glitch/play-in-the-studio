@@ -383,7 +383,7 @@
           return h('li.h-song', h('span', h('b', sg.title), h('small', ' · ' + sg.bpm + ' BPM')), b);
         }))),
       h('section.h-card', h('h2', 'Settings'),
-        h('label.h-check', h('input', { type: 'checkbox', id: 'h-pref-motion', checked: Boolean(prefs.reducedMotion), onchange: (e) => setPref('reducedMotion', e.target.checked) }), h('span', 'Reduce motion (no spinning reels, blinking lights or animated scopes)')),
+        h('label.h-check', h('input', { type: 'checkbox', id: 'h-pref-motion', checked: reduceMotionOn(prefs), onchange: (e) => setPref('reducedMotion', e.target.checked) }), h('span', 'Reduce motion (no spinning reels, blinking lights or animated scopes)')),
         h('p.small', 'Listening volume and visual help are inside the studio. Visual help earns the same rewards.')),
       h('section.h-card', h('h2', 'Saves and backups'),
         h('p.small', 'Saved automatically in this browser. Last saved ' + new Date(env.savedAt).toLocaleString() + ' (revision ' + env.rev + '). A backup file holds everything: your engineer, songs, studio progress, rewards and mixes.'),
@@ -398,12 +398,15 @@
         h('div.h-row',
           h('a.btn.small', { href: '?profile=' + (H.profile === 'A' ? 'B' : 'A') }, 'Switch to profile ' + (H.profile === 'A' ? 'B' : 'A')),
           h('button.btn.small', { id: 'h-sim-full', onclick: () => { test.failWrites = 3; toast('Next 3 writes will fail as if storage is full.'); } }, 'Simulate full storage'),
-          h('button.btn.small', { id: 'h-sim-corrupt', onclick: () => { test.corruptNextWrite = true; toast('The next save write will be cut short.'); } }, 'Simulate a failed write'))),
+          h('button.btn.small', { id: 'h-sim-corrupt', onclick: () => { test.corruptNextWrite = true; toast('The next save write will be cut short.'); } }, 'Simulate a failed write')),
+        studio ? h('div.h-row', h('button.btn.small', { id: 'h-reset-studio', onclick: confirmResetStudio }, 'Reset studio progress…')) : null),
       h('footer.h-foot', 'In the Studio ' + S.VERSION + ' · runs entirely in this browser · no microphone, uploads or accounts')));
   }
+  // Reduce motion: the player's own choice wins. Until they choose, follow the device setting.
+  const deviceReducesMotion = () => { try { return Boolean(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; } };
+  const reduceMotionOn = (prefs) => (prefs && typeof prefs.reducedMotion === 'boolean' ? prefs.reducedMotion : deviceReducesMotion());
   function applyPrefs() {
-    const on = Boolean(env && env.data.prefs && env.data.prefs.reducedMotion);
-    document.documentElement.classList.toggle('reduce-motion', on);
+    document.documentElement.classList.toggle('reduce-motion', Boolean(env) && reduceMotionOn(env.data.prefs));
   }
 
   // Where the player is: kept in its own key (a convenience, not part of the save or backups).
@@ -538,6 +541,28 @@
     env = parseEnv(readRaw(KEY));
     showMap();
     toast('Restore complete — storage confirmed the write (revision ' + env.rev + ').', 'ok');
+  }
+  // Reset studio progress (for a shared device or a classroom): clears only the studio part of this
+  // profile. The engineer, songs, wardrobe and settings stay. The current save is kept as the recoverable copy.
+  function confirmResetStudio() {
+    const cur = env && env.data;
+    if (!cur || !cur.venues || !cur.venues.studio) { toast('There is no studio progress to reset.'); return; }
+    dialog('Reset studio progress?', h('div', { id: 'h-reset-preview' },
+      h('p', 'This clears ' + cur.character.name + '\'s studio jobs, studio rewards, Sound Eggs and saved mixes in profile ' + H.profile + ', so the studio starts again from the first job.'),
+      h('p.small', 'Your engineer, your songs and anything already in your wardrobe stay. The current save is kept as a recoverable copy first, so "Recover the save from before the last restore" can undo this. Download a backup first if you want to keep this studio for good.')),
+    [h('button.btn', { id: 'h-reset-cancel', onclick: () => { closeDialog(); toast('Nothing was changed.'); } }, 'Cancel'),
+      h('button.btn.primary', { id: 'h-reset-confirm', onclick: doResetStudio }, 'Reset the studio')]);
+  }
+  function doResetStudio() {
+    closeDialog();
+    const next = clone(env.data);
+    next.venues = Object.assign({}, next.venues);
+    delete next.venues.studio;
+    const res = H.write(next, { keepPrev: true, kind: 'reset-studio' });
+    if (!res.ok) { dialog('Reset did not complete', h('p', { id: 'h-reset-error' }, 'Nothing was changed: ' + res.reason + '.'), [h('button.btn.primary', { onclick: closeDialog }, 'OK')]); return; }
+    env = parseEnv(readRaw(KEY));
+    showMap();
+    toast('Studio progress reset. Your engineer and songs are unchanged.', 'ok');
   }
   function recoverPrev() {
     const prev = parseEnv(readRaw(PREV));
