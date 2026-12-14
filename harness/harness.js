@@ -19,6 +19,7 @@
   const KEY = 'itsh:' + H.profile + ':save';
   const PREV = 'itsh:' + H.profile + ':prev';
   const PLACE = 'itsh:' + H.profile + ':place'; // where the player was, so a refresh or restart returns there
+  const DAMAGED = 'itsh:' + H.profile + ':damaged'; // a copy of a save that couldn't be read, kept before anything replaces it
   H.TAB = Math.random().toString(36).slice(2, 10);
   // Test hooks: lets a tester (or the automated playthrough) simulate storage trouble.
   const test = globalThis.__itsTest = globalThis.__itsTest || { failWrites: 0, corruptNextWrite: false };
@@ -38,6 +39,18 @@
     if (test.corruptNextWrite && k === KEY) { test.corruptNextWrite = false; val = v.slice(0, Math.floor(v.length / 2)); }
     ls().setItem(k, val);
   }
+  // Keep a copy of an unreadable save before anything can replace it. Returns false if the copy failed.
+  function keepDamaged(raw) {
+    if (!raw) return true;
+    try { if (readRaw(DAMAGED) !== raw) ls().setItem(DAMAGED, raw); return readRaw(DAMAGED) === raw; } catch (e) { return false; }
+  }
+  // Ask the browser to keep this site's storage (Safari and others may otherwise clear it after a while unused).
+  let persistAsked = false;
+  function askPersist() {
+    if (persistAsked) return;
+    persistAsked = true;
+    try { const st = navigator.storage; if (st && st.persist) st.persist().catch(() => {}); } catch (e) { /* not offered here */ }
+  }
   // Write a new envelope. Refuses when another tab has saved newer progress.
   H.write = (data, opts) => {
     const s = ls();
@@ -47,6 +60,7 @@
     const stored = parseEnv(storedRaw);
     const myRev = env ? env.rev : 0;
     if (stored && stored.rev !== myRev) { markStale(); return { ok: false, stale: true, reason: 'this tab is out of date — newer progress was saved in another tab' }; }
+    if (storedRaw && !stored && !keepDamaged(storedRaw)) return { ok: false, reason: 'the save already here couldn\'t be read, and a copy of it couldn\'t be kept, so it was not replaced' };
     const next = { format: H.FORMAT, fv: H.FV, rev: (stored ? stored.rev : 0) + 1, savedAt: Date.now(), tab: H.TAB, kind: (opts && opts.kind) || 'save', data };
     const text = JSON.stringify(next);
     try {
@@ -61,6 +75,7 @@
       return { ok: false, reason: 'storage did not confirm the write (read-back mismatch); the previous save was put back' };
     }
     env = next;
+    askPersist();
     return { ok: true, rev: next.rev };
   };
   function markStale() {
@@ -171,7 +186,7 @@
         equip(id) { const slot = (S.REWARDS[id] || {}).slot || 'misc'; if (!d.wardrobe.owned.includes(id)) return; d.wardrobe.worn[slot] = id; },
         unequip(id) { Object.keys(d.wardrobe.worn).forEach((k) => { if (d.wardrobe.worn[k] === id) d.wardrobe.worn[k] = null; }); },
         isWorn: (id) => Object.values(d.wardrobe.worn).includes(id),
-        wornStudio: () => Object.values(d.wardrobe.worn).filter((id) => id && id.startsWith('wear.')),
+        wornStudio: () => wornIds(d),
       },
       songs: {
         list: () => d.songs.map((s) => ({ id: s.id, title: s.title })),
@@ -211,6 +226,7 @@
         wardrobe: 'Studio gear is yours to keep. Whatever you wear here shows on your engineer on the home screen too.',
         songsHeading: 'Or open one of your songs as a separate session version',
         songsOriginal: 'The original song on your home screen stays exactly as it is.',
+        outfit: 'in their studio outfit',
       },
     };
   }
@@ -223,8 +239,19 @@
   // ---------------------------------------------------------------------------
   const app = () => document.getElementById('h-app');
   function boot() {
-    env = parseEnv(readRaw(KEY));
+    const raw = readRaw(KEY);
+    env = parseEnv(raw);
     const pl = document.getElementById('h-profile'); if (pl) pl.textContent = H.profile === 'A' ? '' : 'Profile ' + H.profile;
+    if (!env && raw) {
+      // A save is here but can't be read. Keep a copy before anything can replace it, and say so.
+      const kept = keepDamaged(raw);
+      showCreate();
+      dialog('Your save couldn\'t be read', h('p', { id: 'h-damaged' }, kept
+        ? 'The save in this browser is damaged or from a version this one can\'t read. A copy of it is kept in this browser. You can restore a backup, or start fresh.'
+        : 'The save in this browser is damaged or from a version this one can\'t read, and a copy of it couldn\'t be kept. Restore a backup if you have one; starting fresh will replace the damaged save.'),
+      [h('button.btn', { onclick: closeDialog }, 'Start fresh'), h('button.btn.primary', { onclick: () => { closeDialog(); pickRestore(); } }, 'Restore a backup')]);
+      return;
+    }
     if (!env) { showCreate(); return; }
     applyPrefs();
     const place = recall();
@@ -286,24 +313,41 @@
         showMap(); toast('Saved.');
       }, 'Save changes', h('button.btn', { onclick: () => showMap() }, 'Cancel')))));
   }
-  const wornIds = (d) => Object.values(d.wardrobe.worn).filter((x) => x && x.startsWith('wear.'));
+  // Only studio gear this version knows (a newer backup or tab may name gear this build doesn't have).
+  const wornIds = (d) => Object.values((d.wardrobe && d.wardrobe.worn) || {}).filter((x) => typeof x === 'string' && x.startsWith('wear.') && S.REWARDS[x]);
 
   // ---------------------------------------------------------------------------
   // Home screen
   // ---------------------------------------------------------------------------
   let songPlayer = null;
+  let songTimer = 0;
   function playSong(song, btn) {
     const A = S.audio;
+    clearTimeout(songTimer);
     if (!songPlayer) songPlayer = A.player('home-song');
     if (songPlayer.playing && btn.dataset.on === '1') { songPlayer.stop(); return; }
     document.querySelectorAll('.h-song button[data-on="1"]').forEach((b) => { b.dataset.on = '0'; b.textContent = '▶ Play'; });
     const stems = host().songs.stems(clone(song));
     songPlayer.play(S.mixer.graph(stems.list, S.mixer.defaultMix(stems.list.map((x) => x.name)), { len: stems.len }), { onEnd: () => { btn.dataset.on = '0'; btn.textContent = '▶ Play'; } });
     btn.dataset.on = '1'; btn.textContent = '■ Stop';
-    setTimeout(() => { if (songPlayer.playing && btn.dataset.on === '1') { songPlayer.stop(); btn.dataset.on = '0'; btn.textContent = '▶ Play'; } }, 12000);
+    songTimer = setTimeout(() => { if (songPlayer.playing && btn.dataset.on === '1') { songPlayer.stop(); btn.dataset.on = '0'; btn.textContent = '▶ Play'; } }, 12000);
   }
 
+  // If the home screen can't be drawn, show a plain one that still offers backup, restore and recover.
   function showMap() {
+    try { drawMap(); } catch (e) {
+      console.error('[harness] home screen', e);
+      const el = clear(app());
+      el.appendChild(h('section.h-home', h('section.h-card', h('h1', 'The home screen couldn\'t be shown'),
+        h('p', 'Your save hasn\'t been changed. You can download a backup, restore one, or try again.'),
+        h('div.h-row',
+          h('button.btn', { id: 'h-backup', onclick: downloadBackup }, '⬇ Download a backup'),
+          h('button.btn', { id: 'h-restore', onclick: () => pickRestore() }, '⬆ Restore from a backup…'),
+          readRaw(PREV) ? h('button.btn', { id: 'h-recover', onclick: recoverPrev }, '↶ Recover the save from before the last restore') : null,
+          h('button.btn.primary', { onclick: () => location.reload() }, 'Try again')))));
+    }
+  }
+  function drawMap() {
     if (RC.studio.unmount) RC.studio.unmount();
     if (env) remember({ where: 'map' });
     S.audio.stopAll && S.audio.stopAll();
@@ -343,6 +387,8 @@
         h('p.small', 'Listening volume and visual help are inside the studio. Visual help earns the same rewards.')),
       h('section.h-card', h('h2', 'Saves and backups'),
         h('p.small', 'Saved automatically in this browser. Last saved ' + new Date(env.savedAt).toLocaleString() + ' (revision ' + env.rev + '). A backup file holds everything: your engineer, songs, studio progress, rewards and mixes.'),
+        h('p.small', { id: 'h-last-backup' }, Number.isFinite(prefs.lastBackup) ? 'Last backup downloaded ' + new Date(prefs.lastBackup).toLocaleString() + '.' : 'No backup downloaded yet.'),
+        h('p.small', 'On iPhone and iPad, the Home Screen app and Safari keep separate saves, and a browser can clear saves for a site you haven\'t opened in a while. Download a backup now and then to keep your studio safe.'),
         h('div.h-row',
           h('button.btn', { id: 'h-backup', onclick: downloadBackup }, '⬇ Download a backup'),
           h('button.btn', { id: 'h-restore', onclick: () => pickRestore() }, '⬆ Restore from a backup…'),
@@ -367,7 +413,13 @@
   S.bus.on('screen', ({ name, arg }) => {
     if (RESUMABLE.includes(name)) remember({ where: 'studio', screen: name, arg: typeof arg === 'string' ? arg : null });
     else if (name === 'job' && S.jobs[arg]) remember({ where: 'studio', screen: 'room', arg: S.jobs[arg].room, job: arg });
-    else if (name === 'done') remember({ where: 'studio', screen: 'lobby', arg: null });
+    else if (name === 'done') {
+      remember({ where: 'studio', screen: 'lobby', arg: null });
+      // Every third finished job, a one-line reminder to download a backup.
+      const jobs = (S.slice && S.slice.jobs) || {};
+      const plays = Object.keys(jobs).reduce((n, k) => n + ((jobs[k] && jobs[k].plays) || 0), 0);
+      if (plays > 0 && plays % 3 === 0) setTimeout(() => S.ui.toast('Download a backup to keep your studio safe (home screen, Saves and backups).'), 900);
+    }
   });
 
   function enterStudio(place) {
@@ -401,7 +453,7 @@
     record(song.drums) && ['kick', 'snare', 'hat'].every((drum) => song.drums[drum] === undefined ||
       (Array.isArray(song.drums[drum]) && song.drums[drum].every((step) => typeof step === 'boolean' || Number.isFinite(step)))) &&
     notesAreValid(song.bass) && notesAreValid(song.melody) && Array.isArray(song.chords) &&
-    song.chords.every((chord) => typeof chord === 'string' && Object.hasOwn(CHORD_TONES, chord));
+    song.chords.every((chord) => typeof chord === 'string' && Object.prototype.hasOwnProperty.call(CHORD_TONES, chord));
   // Parse and validate a backup. Never touches storage.
   H.readBackup = (text) => {
     const t = String(text || '').trim();
@@ -422,6 +474,8 @@
         Object.values(d.wardrobe.worn).some((item) => item !== null && typeof item !== 'string') || !record(d.city)) {
       return { ok: false, error: 'This backup is damaged: the wardrobe or city progress is missing or invalid.' };
     }
+    // Studio gear this version doesn't know (from a newer version) is taken off, not worn; it stays in the owned list.
+    Object.keys(d.wardrobe.worn).forEach((slot) => { const id = d.wardrobe.worn[slot]; if (typeof id === 'string' && id.startsWith('wear.') && !S.REWARDS[id]) d.wardrobe.worn[slot] = null; });
     if (!Array.isArray(d.songs)) return { ok: false, error: 'This backup is damaged: the song list is missing.' };
     const invalidSong = d.songs.findIndex((song) => !songIsValid(song));
     if (invalidSong !== -1) return { ok: false, error: 'This backup is damaged: Song ' + (invalidSong + 1) + ' has missing or invalid music data.' };
@@ -442,6 +496,11 @@
     const a = h('a', { href: URL.createObjectURL(blob), download: 'In the Studio test backup - ' + fresh.data.character.name.replace(/[^A-Za-z0-9 -]/g, '') + ' - ' + new Date().toISOString().slice(0, 10) + '.txt' });
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     toast('Backup downloaded. It includes your character, songs, city progress and all your studio work.');
+    // Remember when (shown on the Saves card). Only if this tab is current; the backup itself is already made.
+    if (env && env.rev === fresh.rev) {
+      const next = clone(env.data); next.prefs = Object.assign({}, next.prefs, { lastBackup: Date.now() });
+      if (H.write(next).ok) { const lb = document.getElementById('h-last-backup'); if (lb) lb.textContent = 'Last backup downloaded ' + new Date(next.prefs.lastBackup).toLocaleString() + '.'; }
+    }
   }
 
   function pickRestore() {
