@@ -325,6 +325,15 @@
     { id: 'pan', q: 'Which one has the guitar panned LEFT?', yes: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { pan: -0.9 })), no: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { pan: 0.9 })), show: 'Headphones help: one leans to your left ear, the other to your right.' },
     { id: 'eq', q: 'Which one has the BASS boosted?', yes: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { eqFreq: 250, eqGain: 10 })), no: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { eqFreq: 250, eqGain: -6 })), show: 'One is thick and warm in the low end; the other is thin.' },
   ];
+  // Each round of questions asks every one once, in an order shuffled from this save's own seed, so players
+  // don't all hear the same sequence. The same save and count always give the same question.
+  const goldenIndex = (seed, n, len) => {
+    const rnd = S.util.rng(((Number(seed) || 0) % 2147483647) + Math.floor(n / len) * 7919 + 1);
+    const order = Array.from({ length: len }, (_, i) => i);
+    for (let i = len - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const tmp = order[i]; order[i] = order[j]; order[j] = tmp; }
+    return order[n % len];
+  };
+  S.goldenIndex = goldenIndex;
   S.screens.golden = (el) => {
     const sl = S.slice;
     const p = A.player('golden');
@@ -335,7 +344,7 @@
     const renderScore = () => { score.textContent = 'Right answers: ' + sl.golden.correct + ' of ' + sl.golden.asked + (sl.awards['wear.goldpin'] ? ' · Golden Ears pin earned ✓' : ' · ' + Math.max(0, 5 - sl.golden.correct) + ' more for the Golden Ears pin'); };
     function ask() {
       const n = sl.golden.asked;
-      const q = QS[(n * 3 + 1) % QS.length];
+      const q = QS[goldenIndex(sl.createdAt, n, QS.length)];
       const yesIsA = ((n * 7 + 3) % 5) < 3;
       const a = yesIsA ? q.yes : q.no; const b = yesIsA ? q.no : q.yes;
       const fb = h('p.its-feedback', { 'aria-live': 'polite' });
