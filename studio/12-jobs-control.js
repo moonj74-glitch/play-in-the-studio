@@ -272,9 +272,14 @@
       const fb = h('p.its-feedback', { 'aria-live': 'polite' });
       const spreadOut = h('p.its-spread', { 'aria-live': 'polite' });
       let measureTimer = 0; let seq = 0;
+      // The dry (bypassed) take never changes, so it is rendered once per visit; only the compressed take is
+      // rendered again when a control moves. The compressor is held neutral in the dry render.
+      let dryJob = null;
+      const dryRender = () => dryJob || (dryJob = A.render(build({ once: true, force: { bypass: true, matchGain: 1, threshold: 0, ratio: 1, attack: 0.003, release: 0.25 } }), DUR)
+        .catch((e) => { dryJob = null; throw e; }));
       async function measure() {
         const my = ++seq;
-        const dry = await A.render(build({ once: true, force: { bypass: true, matchGain: 1 } }), DUR);
+        const dry = await dryRender();
         const wet = await A.render(build({ once: true, force: { bypass: false } }), DUR);
         if (my !== seq) return;
         const dl = lines.map(([a, b]) => A.rmsDb(dry, a, b));

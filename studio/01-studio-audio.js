@@ -371,9 +371,18 @@
     A._warmQueue = [['juniper', L.juniper], ['guitar', L.guitar], ['drums', L.drums], ['bass', L.bass], ['short', L.short], ['call', L.call],
       ['uneven', L.uneven], ['keys', L.keys], ['hvac', L.hvac], ['mara', L.mara], ['take1', L.take(1)], ['take2', L.take(2)]];
     const idle = globalThis.requestIdleCallback || ((fn) => setTimeout(() => fn({ timeRemaining: () => 50 }), 120));
+    let waitedSince = 0;
     const step = () => {
       if (!A._warmQueue.length) return;
-      if (A.anyPlaying()) { setTimeout(() => idle(step), 400); return; } // never compete with sound that is playing
+      // While sound plays, hold back so the meters stay smooth, but after 3 seconds of waiting prepare one
+      // part anyway (the sound already playing is not affected), so a player who keeps Play looping still
+      // gets the rest of the library ready.
+      if (A.anyPlaying()) {
+        const now = Date.now();
+        if (!waitedSince) waitedSince = now;
+        if (now - waitedSince < 3000) { setTimeout(() => idle(step), 400); return; }
+      }
+      waitedSince = 0;
       const [key, fn] = A._warmQueue.shift();
       A.data(key, A.ctx.sampleRate, fn);
       idle(step, { timeout: 1500 });
