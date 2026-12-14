@@ -113,11 +113,15 @@
     };
     document.addEventListener('visibilitychange', soundWatch);
     offAudioState = S.bus.on('audio:state', soundWatch);
+    if (playKey) document.removeEventListener('keydown', playKey);
+    playKey = onPlayKey;
+    document.addEventListener('keydown', playKey);
     if (note) setTimeout(() => ui.toast(note, 'warn'), 50);
     S.go('lobby');
     if (S.firstVisit && !S.readOnly) S.persist();
   };
   S.unmount = () => {
+    if (playKey) { document.removeEventListener('keydown', playKey); playKey = null; }
     if (soundWatch) { document.removeEventListener('visibilitychange', soundWatch); soundWatch = null; }
     if (offAudioState) { offAudioState(); offAudioState = null; }
     soundArmed = false;
@@ -127,6 +131,26 @@
     loopFns.clear();
     if (root) { clear(root); root.classList.remove('its'); }
   };
+
+  // Space or Enter, when nothing on the page has keyboard focus, presses the screen's main Play button:
+  // "Roll the take" in a scene, or the only Play button on the screen. Anything focused keeps its own keys.
+  let playKey = null;
+  function onPlayKey(e) {
+    if ((e.key !== ' ' && e.key !== 'Enter') || e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || openDlg || !root || !main) return;
+    const t = e.target;
+    const idle = t === document.body || t === document.documentElement || t === root || t === main ||
+      (t && t.closest && root.contains(t) && !t.closest('a, button, input, select, textarea, summary, label, details, [tabindex], [contenteditable], [role]'));
+    if (!idle) return;
+    const visible = (b) => b && !b.disabled && !b.hidden && b.getClientRects().length > 0;
+    let btn = main.querySelector('#its-roll');
+    if (!visible(btn)) {
+      const plays = Array.from(main.querySelectorAll('button.listen')).filter(visible);
+      btn = plays.find((b) => b.classList.contains('on')) || (plays.length === 1 ? plays[0] : null);
+    }
+    if (!visible(btn)) return;
+    e.preventDefault();
+    btn.click();
+  }
 
   let saving = Promise.resolve();
   S.persist = () => {
@@ -231,8 +255,10 @@
   ui.toast = (msg, kind) => {
     const box = document.getElementById('its-toasts');
     if (!box) return;
-    const t = h('div.its-toast' + (kind ? '.' + kind : ''), { role: 'status' }, msg);
+    // At most three at once (the oldest goes), and a tap dismisses one, so a burst never covers the job.
+    const t = h('div.its-toast' + (kind ? '.' + kind : ''), { role: 'status', onclick: () => t.remove() }, msg);
     box.appendChild(t);
+    while (box.children.length > 3) box.firstElementChild.remove();
     setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 400); }, 4200);
   };
 
