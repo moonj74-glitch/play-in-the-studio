@@ -16,11 +16,26 @@
   // ---------------------------------------------------------------------------
   // Synthesis (pure functions of sample rate, cached per key + rate)
   // ---------------------------------------------------------------------------
-  const dataCache = new Map();
+  // Both caches keep only the most recently used entries. They hold raw sample arrays, and every
+  // AudioBuffer is a copy of them (copyToChannel), so dropping an old entry never touches a sound that
+  // is playing or a take someone still holds; it is simply made again (synthesis is deterministic) if
+  // it is needed later. Without a limit, Free Mix's tempo slider and the reverb controls kept adding
+  // entries for the whole visit.
+  const lru = (max) => {
+    const m = new Map();
+    return {
+      max,
+      get size() { return m.size; },
+      has: (k) => m.has(k),
+      get(k) { if (!m.has(k)) return undefined; const v = m.get(k); m.delete(k); m.set(k, v); return v; },
+      set(k, v) { m.delete(k); m.set(k, v); while (m.size > max) m.delete(m.keys().next().value); return v; },
+    };
+  };
+  const dataCache = lru(24);
   A.data = (key, sr, fn) => {
     const k = key + '@' + sr;
-    if (!dataCache.has(k)) dataCache.set(k, fn(sr));
-    return dataCache.get(k);
+    const hit = dataCache.get(k);
+    return hit !== undefined ? hit : dataCache.set(k, fn(sr));
   };
   // Same material padded or trimmed to an exact length, so parts loop together.
   A.bufferLen = (ctx, key, fn, seconds) => {
@@ -442,7 +457,8 @@
   // ---------------------------------------------------------------------------
   // Effect builders (work on live and offline contexts)
   // ---------------------------------------------------------------------------
-  const irCache = new Map();
+  const irCache = lru(8);
+  A.cacheSizes = () => ({ data: dataCache.size, ir: irCache.size });
   A.irBuffer = (ctx, decay, predelay, damp) => {
     const key = [decay.toFixed(2), predelay.toFixed(3), damp.toFixed(2), ctx.sampleRate].join('|');
     let d = irCache.get(key);

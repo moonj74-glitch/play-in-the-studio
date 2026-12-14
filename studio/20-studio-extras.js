@@ -386,10 +386,13 @@
   S.screens.freemix = (el, arg) => {
     const sl = S.slice;
     const p = A.player('free');
-    ui.onLeave(() => p.dispose());
+    // Tempo changes restart playback only once the slider settles, so each step doesn't make a new set of parts.
+    let tempoTimer = 0;
+    ui.onLeave(() => { clearTimeout(tempoTimer); p.dispose(); });
     const body = h('div.its-free');
     const songs = S.host.songs.list();
     function openSession(sess) {
+      clearTimeout(tempoTimer);
       S.clear(body);
       const isCity = sess.kind === 'city-copy';
       const names = isCity ? Object.keys(sess.mix.channels) : ['vox', 'gtr', 'bass', 'drums'];
@@ -403,7 +406,10 @@
         origNote.textContent = 'Original city song “' + sess.source.songTitle + '”: fingerprint ' + now.slice(0, 8) + (now === sess.source.songHash ? ' — unchanged ✓' : ' — differs from when this copy was made (edited in the city since).');
         origNote.dataset.same = String(now === sess.source.songHash);
       };
-      const tempo = isCity ? ui.slider({ key: 'copy.bpm', label: 'Tempo of this copy', min: 60, max: 140, step: 1, value: sess.song.bpm, fmt: (v) => v + ' BPM', onInput: (v) => { sess.song.bpm = v; if (p.playing) play(); checkOriginal(); } }) : null;
+      const tempo = isCity ? ui.slider({ key: 'copy.bpm', label: 'Tempo of this copy', min: 60, max: 140, step: 1, value: sess.song.bpm, fmt: (v) => v + ' BPM', onInput: (v) => {
+        sess.song.bpm = v; checkOriginal();
+        clearTimeout(tempoTimer); tempoTimer = setTimeout(() => { if (p.playing) play(); }, 350);
+      } }) : null;
       const play = () => p.play((ctx, t0) => Object.assign(S.mixer.sessionGraph(sess)(ctx, t0), { free: true }));
       const title = h('input', { type: 'text', value: sess.title, maxlength: 60, 'aria-label': 'Session title', id: 'its-free-title' });
       const saveIt = async () => {
