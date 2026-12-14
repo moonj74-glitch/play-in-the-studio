@@ -434,7 +434,11 @@
     if (place && RESUMABLE.includes(place.screen) && place.screen !== 'lobby' && (place.screen !== 'room' || S.ROOMS[place.arg])) S.go(place.screen, place.arg || undefined);
     if (place && place.job && S.jobs[place.job]) {
       const t = S.jobs[place.job].title;
-      setTimeout(() => S.ui.toast('Welcome back. You were in the middle of ' + t + ': its checklist starts fresh, and everything you finished or earned is saved.'), 60);
+      const j = S.slice && S.slice.jobs && S.slice.jobs[place.job];
+      const kept = place.job === 'finale' && j && j.data && j.data.wip;
+      setTimeout(() => S.ui.toast(kept
+        ? 'Welcome back. You were in the middle of ' + t + ': your take, patch and mix are kept. Open it again to carry on.'
+        : 'Welcome back. You were in the middle of ' + t + ': its checklist starts fresh, and everything you finished or earned is saved.'), 60);
     }
   }
 
