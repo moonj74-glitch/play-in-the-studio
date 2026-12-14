@@ -464,7 +464,8 @@
   // Parse and validate a backup. Never touches storage.
   H.readBackup = (text) => {
     const t = String(text || '').trim();
-    if (!t.startsWith(H.BACKUP_PREFIX)) return { ok: false, error: 'This file isn\'t an In the Studio test backup (it doesn\'t start with ' + H.BACKUP_PREFIX + ').' };
+    // The ITSTEST1: prefix stays the file format (old backups keep working); only the wording changed.
+    if (!t.startsWith(H.BACKUP_PREFIX)) return { ok: false, error: 'This file isn\'t an In the Studio backup. Choose the .txt file you saved with “Download a backup”.' };
     let body;
     try { body = JSON.parse(b64d(t.slice(H.BACKUP_PREFIX.length))); } catch (e) { return { ok: false, error: 'This backup is damaged: it can\'t be decoded.' }; }
     if (!record(body) || body.format !== 'ITS-HARNESS-BACKUP' || !record(body.data)) return { ok: false, error: 'This backup is damaged: required parts are missing.' };
@@ -500,7 +501,7 @@
     if (!fresh) { toast('Nothing saved yet.'); return; }
     const text = H.makeBackup(fresh.data);
     const blob = new Blob([text], { type: 'text/plain' });
-    const a = h('a', { href: URL.createObjectURL(blob), download: 'In the Studio test backup - ' + fresh.data.character.name.replace(/[^A-Za-z0-9 -]/g, '') + ' - ' + new Date().toISOString().slice(0, 10) + '.txt' });
+    const a = h('a', { href: URL.createObjectURL(blob), download: 'In the Studio backup - ' + fresh.data.character.name.replace(/[^A-Za-z0-9 -]/g, '') + ' - ' + new Date().toISOString().slice(0, 10) + '.txt' });
     document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
     toast('Backup downloaded. It includes your character, songs, city progress and all your studio work.');
     // Remember when (shown on the Saves card). Only if this tab is current; the backup itself is already made.
@@ -587,13 +588,46 @@
     setTimeout(() => t.remove(), 5000);
   }
   let dlg = null;
+  // Home-screen dialogs follow the studio's dialog pattern: labelled by the title, described by the body,
+  // Tab stays inside, and Escape presses the first (safe) button: Cancel, OK or Start fresh.
+  let dlgKey = null; let dlgPrev = null; let dlgN = 0;
   function dialog(title, body, actions) {
     closeDialog();
-    dlg = h('div.h-shade', h('div.h-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, h('h2', title), body, h('div.h-row.h-actions', actions)));
+    const prev = document.activeElement;
+    const tid = 'h-dlg-title-' + (++dlgN);
+    if (body && !body.id) body.id = 'h-dlg-body-' + dlgN;
+    const panel = h('div.h-dialog', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': tid }, h('h2', { id: tid }, title), body, h('div.h-row.h-actions', actions));
+    if (body && body.id) panel.setAttribute('aria-describedby', body.id);
+    dlg = h('div.h-shade', panel);
+    dlgKey = (e) => {
+      if (!dlg) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        const safe = dlg.querySelector('.h-actions button');
+        if (safe) safe.click(); else closeDialog();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const f = Array.from(panel.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'))
+        .filter((x) => !x.disabled && !x.hidden && x.getClientRects().length);
+      if (!f.length) { e.preventDefault(); return; }
+      const first = f[0], last = f[f.length - 1];
+      if (!panel.contains(document.activeElement)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    };
+    document.addEventListener('keydown', dlgKey, true);
+    dlgPrev = prev;
     document.body.appendChild(dlg);
     const b = dlg.querySelector('.h-actions button'); if (b) b.focus();
   }
-  function closeDialog() { if (dlg) { dlg.remove(); dlg = null; } }
+  function closeDialog() {
+    if (dlgKey) { document.removeEventListener('keydown', dlgKey, true); dlgKey = null; }
+    if (dlg) { dlg.remove(); dlg = null; }
+    const prev = dlgPrev; dlgPrev = null;
+    // Give focus back to where it was, if that is still on the page and nothing else took it.
+    if (prev && prev.focus && document.contains(prev) && (!document.activeElement || document.activeElement === document.body || !document.contains(document.activeElement))) prev.focus();
+  }
   function alertBox(msg) { dialog('Something went wrong', h('p', msg), [h('button.btn.primary', { onclick: closeDialog }, 'OK')]); }
 
   document.addEventListener('DOMContentLoaded', boot);
