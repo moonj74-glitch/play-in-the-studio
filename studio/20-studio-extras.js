@@ -7,6 +7,8 @@
   const A = S.audio;
   const ui = S.ui;
   const save = S.save;
+  // A city-song copy keeps its own song data; an old or damaged entry may have lost it.
+  const missingSong = (s) => s.kind === 'city-copy' && !(s.song && typeof s.song === 'object' && Number.isFinite(s.song.bpm));
 
   // ---------------------------------------------------------------------------
   // Creatures: each has a recognisable synthesized sound (rare variants differ).
@@ -91,6 +93,7 @@
   S.screens.lounge = (el) => {
     const sl = S.slice;
     const p = A.player('lounge');
+    ui.onLeave(() => p.dispose());
     const sec = (title, ...kids) => h('section.its-lounge-sec', h('h2', title), ...kids);
     const lookBox = h('div.its-look');
     const renderLook = () => {
@@ -126,12 +129,28 @@
     const renderDecor = () => {
       S.clear(decorBox);
       const owned = save.owned(sl, 'decor');
-      const roomPic = h('div.its-lounge-room', S.LOUNGE_SPOTS.map((spot) => h('div.its-spot', { dataset: { spot } }, sl.decor[spot] ? h('span', { title: S.REWARDS[sl.decor[spot]].name }, DECOR_ICON[sl.decor[spot]] || '★', h('small', S.REWARDS[sl.decor[spot]].name)) : h('small.its-muted', spot.replace('-', ' ')))));
+      const spots = () => S.LOUNGE_SPOTS.map((spot) => h('div.its-spot', { dataset: { spot } }, sl.decor[spot] ? h('span', { title: S.REWARDS[sl.decor[spot]].name }, DECOR_ICON[sl.decor[spot]] || '★', h('small', S.REWARDS[sl.decor[spot]].name)) : h('small.its-muted', spot.replace('-', ' '))));
+      const roomPic = h('div.its-lounge-room', spots());
+      const menus = {};
+      // On a closed menu the arrow keys choose every decoration they pass. While one menu is in use, each choice starts
+      // again from the room as it was, so a decoration that was only passed by goes back to its place. The menus stay
+      // on the page, so the keyboard keeps its place too.
+      let before = null;
+      const show = () => { S.clear(roomPic).append(...spots()); Object.keys(menus).forEach((k) => { menus[k].value = sl.decor[k] || ''; }); };
       decorBox.append(roomPic,
         owned.length ? h('div.its-spot-ctrls', S.LOUNGE_SPOTS.map((spot) => {
           const sel = h('select', { 'aria-label': 'Decoration for ' + spot.replace('-', ' '), dataset: { spot } }, h('option', { value: '' }, '— empty —'), owned.map((id) => h('option', { value: id }, S.REWARDS[id].name)));
           sel.value = sl.decor[spot] || '';
-          sel.addEventListener('change', () => { Object.keys(sl.decor).forEach((k) => { if (sl.decor[k] === sel.value) delete sl.decor[k]; }); if (sel.value) sl.decor[spot] = sel.value; else delete sl.decor[spot]; S.persist(); renderDecor(); });
+          menus[spot] = sel;
+          sel.addEventListener('focus', () => { before = Object.assign({}, sl.decor); });
+          sel.addEventListener('blur', () => { before = null; });
+          sel.addEventListener('change', () => {
+            const pick = sel.value; const room = Object.assign({}, before || sl.decor);
+            Object.keys(room).forEach((k) => { if (room[k] === pick) delete room[k]; });
+            if (pick) room[spot] = pick; else delete room[spot];
+            Object.keys(sl.decor).forEach((k) => { delete sl.decor[k]; }); Object.assign(sl.decor, room);
+            S.persist(); show();
+          });
           return h('label', spot.replace('-', ' ') + ' ', sel);
         })) : h('p.its-muted', 'Finish jobs to earn decorations.'));
     };
@@ -139,18 +158,21 @@
     const renderLib = () => {
       S.clear(libBox);
       if (!sl.sessions.length) { libBox.appendChild(h('p.its-muted', 'Your saved mixes and session versions will appear here.')); return; }
-      sl.sessions.forEach((s) => libBox.appendChild(h('div.its-libitem', { dataset: { session: s.id } },
-        h('div', h('b', s.title), h('small', ' · ' + ({ 'city-copy': 'session version of a city song', finale: 'Session Finale mix', freemix: 'free mix' }[s.kind])),
-          s.source ? h('small.its-muted', ' — copied from “' + s.source.songTitle + '”; the original stays untouched') : null),
+      sl.sessions.forEach((s) => { const broken = missingSong(s); libBox.appendChild(h('div.its-libitem', { dataset: { session: s.id } },
+        h('div', h('b', s.title), h('small', ' · ' + save.KIND_NAMES[s.kind]),
+          s.source ? h('small.its-muted', ' — copied from “' + s.source.songTitle + '”; the original stays untouched') : null,
+          broken ? h('small.its-muted', ' — this copy\'s song data is missing, so it can\'t play') : null),
         h('div.row',
-          h('button.btn.small.listen', { type: 'button', dataset: { play: s.id }, onclick: () => p.play(S.mixer.sessionGraph(s)) }, '▶ Play'),
-          h('button.btn.small', { type: 'button', onclick: () => p.stop() }, '■'),
-          h('button.btn.small', { type: 'button', onclick: () => S.go('freemix', { session: s.id }) }, 'Open in Free Mix'),
-          h('button.btn.small.ghost', { type: 'button', onclick: () => removeSession(s) }, 'Remove')))));
+          // A console session has its own tracks and rack, which only the console can play.
+          s.kind === 'console8' ? h('button.btn.small', { type: 'button', dataset: { openConsole: s.id }, onclick: () => S.go('console8', { session: s.id }) }, 'Open in the console') : [
+            h('button.btn.small.listen', { type: 'button', dataset: { play: s.id }, disabled: broken, onclick: () => p.play(S.mixer.sessionGraph(s)) }, '▶ Play'),
+            h('button.btn.small', { type: 'button', onclick: () => p.stop() }, '■'),
+            h('button.btn.small', { type: 'button', disabled: broken, onclick: () => S.go('freemix', { session: s.id }) }, 'Open in Free Mix')],
+          h('button.btn.small.ghost', { type: 'button', onclick: () => removeSession(s) }, 'Remove')))); });
     };
     function removeSession(s) {
       ui.dialog({ title: 'Remove “' + s.title + '”?', body: h('p', 'This removes the studio session version only. ' + (s.source ? 'The original city song “' + s.source.songTitle + '” is not affected.' : '')),
-        actions: [h('button.btn', { onclick: () => ui.closeDialog() }, 'Keep it'), h('button.btn.danger', { onclick: () => { sl.sessions = sl.sessions.filter((x) => x.id !== s.id); ui.closeDialog(); S.persist(); renderLib(); } }, 'Remove')] });
+        actions: [h('button.btn', { onclick: () => ui.closeDialog() }, 'Keep it'), h('button.btn.danger', { onclick: () => { p.stop(); sl.sessions = sl.sessions.filter((x) => x.id !== s.id); ui.closeDialog(); S.persist(); renderLib(); } }, 'Remove')] });
     }
     const coll = h('div.its-collection');
     const renderColl = () => {
@@ -177,6 +199,7 @@
     const sm = save.summary(sl);
     const c = S.host.character();
     const p = A.player('showcase');
+    ui.onLeave(() => p.dispose());
     if (!r.showcase) {
       el.appendChild(h('section', h('h1', 'Studio Showcase'), h('p', 'The showcase opens once all twelve activities are finished. You have ' + sm.activitiesDone + ' of 12.'), ui.backNav()));
       return;
@@ -237,6 +260,7 @@
   S.screens.lab = (el) => {
     const st = { src: 'voice', fx: 'reverb', rev: { decay: 2, predelay: 0.03, damp: 0.4, mix: 0.4 }, echo: { time: 0.3, feedback: 0.4, mix: 0.5 }, flange: { depth: 0.6, rate: 0.3, feedback: 0.4, mix: 0.5 }, comp: { threshold: -24, ratio: 4, attack: 0.01, release: 0.2 } };
     const p = A.player('lab');
+    ui.onLeave(() => p.dispose());
     let playedWith = null;
     const build = (ctx, t0) => {
       const [key, fn] = LAB_SRC[st.src];
@@ -295,25 +319,50 @@
   // ---------------------------------------------------------------------------
   // Golden Ears — optional A/B listening practice (untimed; "Show me" is allowed)
   // ---------------------------------------------------------------------------
+  // The compression question is loudness-matched (as in Compression Coach), so it can't be answered by
+  // volume alone: the uncompressed clip is set to the compressed clip's overall level, measured once.
+  const COMP_ON = { threshold: -34, ratio: 6, attack: 0.01, release: 0.2 };
+  let compMatch = 1; let compMatchJob = null;
+  const matchCompLevel = () => compMatchJob || (compMatchJob = (async () => {
+    try {
+      const dur = A.data('uneven', 44100, A.lib.uneven).length / 44100;
+      const take = (opts) => (ctx, t0) => { const s = A.src(ctx, 'uneven', A.lib.uneven, t0); const c = A.fx.comp(ctx, opts); s.connect(c.input); return { out: c.out, sources: [s] }; };
+      const wet = await A.render(take(COMP_ON), dur);
+      const dry = await A.render(take({ threshold: 0, ratio: 1, attack: 0.01, release: 0.2, bypass: true, matchGain: 1 }), dur);
+      const g = S.util.dbToLin(A.rmsDb(wet) - A.rmsDb(dry));
+      if (Number.isFinite(g) && g > 0) compMatch = g;
+    } catch (e) { compMatchJob = null; }
+  })());
   const one = (key, fn, fxFn) => (ctx, t0) => { const s = A.src(ctx, key, fn, t0); const f = fxFn(ctx, t0); s.connect(f.input); return { out: f.out, sources: [s].concat(f.sources || []), dur: s.buffer.duration + 1.2 }; };
   const QS = [
     { id: 'rev', q: 'Which one has MORE reverb?', yes: one('short', A.lib.short, (c) => A.fx.reverb(c, { decay: 3.2, predelay: 0.04, damp: 0.3, mix: 0.55 })), no: one('short', A.lib.short, (c) => A.fx.reverb(c, { decay: 0.4, predelay: 0, damp: 0.3, mix: 0.15 })), show: 'One rings on for about 3 seconds after the voice stops; the other stops almost at once.' },
-    { id: 'comp', q: 'Which one is COMPRESSED? (Listen to the quiet lines.)', yes: one('uneven', A.lib.uneven, (c) => A.fx.comp(c, { threshold: -34, ratio: 6, attack: 0.01, release: 0.2 })), no: one('uneven', A.lib.uneven, (c) => A.fx.comp(c, { threshold: 0, ratio: 1, attack: 0.01, release: 0.2, bypass: true, matchGain: 1 })), show: 'In the compressed one, lines 2 and 4 are almost as loud as lines 1 and 3.' },
+    { id: 'comp', q: 'Which one is COMPRESSED? (Listen to the quiet lines.)', yes: one('uneven', A.lib.uneven, (c) => A.fx.comp(c, COMP_ON)), no: one('uneven', A.lib.uneven, (c) => A.fx.comp(c, { threshold: 0, ratio: 1, attack: 0.01, release: 0.2, bypass: true, matchGain: compMatch })), show: 'In the compressed one, lines 2 and 4 are almost as loud as lines 1 and 3.' },
     { id: 'mic', q: 'Which mic was CLOSER to the singer?', yes: one('juniper', A.lib.juniper, (c) => A.fx.mic(c, { dist: 0.25, angle: 0 })), no: one('juniper', A.lib.juniper, (c) => A.fx.mic(c, { dist: 3, angle: 0 })), show: 'The close one is dry and present; the far one has more room around it.' },
     { id: 'flange', q: 'Which one has the FLANGER?', yes: (ctx, t0) => { const s = A.src(ctx, 'drums', A.lib.drums, t0); const f = A.fx.flanger(ctx, { depth: 1, rate: 0.5, feedback: 0.7, mix: 0.8 }, t0); s.connect(f.input); return { out: f.out, sources: [s].concat(f.sources), dur: 6 }; }, no: (ctx, t0) => { const s = A.src(ctx, 'drums', A.lib.drums, t0); return { out: s, sources: [s], dur: 6 }; }, show: 'Listen to the hi-hats: in one they sweep up and down like a jet.' },
     { id: 'echo', q: 'Which one has ECHOES (separate repeats)?', yes: one('call', A.lib.call, (c) => A.fx.delay(c, { time: 0.4, feedback: 0.45, mix: 0.6 })), no: one('call', A.lib.call, (c) => A.fx.reverb(c, { decay: 2, predelay: 0.02, damp: 0.4, mix: 0.45 })), show: 'One repeats the last word as separate "answers"; the other just washes.' },
     { id: 'pan', q: 'Which one has the guitar panned LEFT?', yes: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { pan: -0.9 })), no: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { pan: 0.9 })), show: 'Headphones help: one leans to your left ear, the other to your right.' },
     { id: 'eq', q: 'Which one has the BASS boosted?', yes: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { eqFreq: 250, eqGain: 10 })), no: one('guitar', A.lib.guitar, (c) => A.fx.strip(c, { eqFreq: 250, eqGain: -6 })), show: 'One is thick and warm in the low end; the other is thin.' },
   ];
+  // Each round of questions asks every one once, in an order shuffled from this save's own seed, so players
+  // don't all hear the same sequence. The same save and count always give the same question.
+  const goldenIndex = (seed, n, len) => {
+    const rnd = S.util.rng(((Number(seed) || 0) % 2147483647) + Math.floor(n / len) * 7919 + 1);
+    const order = Array.from({ length: len }, (_, i) => i);
+    for (let i = len - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const tmp = order[i]; order[i] = order[j]; order[j] = tmp; }
+    return order[n % len];
+  };
+  S.goldenIndex = goldenIndex;
   S.screens.golden = (el) => {
     const sl = S.slice;
     const p = A.player('golden');
+    ui.onLeave(() => p.dispose());
+    matchCompLevel();
     const box = h('div.its-golden');
     const score = h('p.its-score', { 'aria-live': 'polite' });
     const renderScore = () => { score.textContent = 'Right answers: ' + sl.golden.correct + ' of ' + sl.golden.asked + (sl.awards['wear.goldpin'] ? ' · Golden Ears pin earned ✓' : ' · ' + Math.max(0, 5 - sl.golden.correct) + ' more for the Golden Ears pin'); };
     function ask() {
       const n = sl.golden.asked;
-      const q = QS[(n * 3 + 1) % QS.length];
+      const q = QS[goldenIndex(sl.createdAt, n, QS.length)];
       const yesIsA = ((n * 7 + 3) % 5) < 3;
       const a = yesIsA ? q.yes : q.no; const b = yesIsA ? q.no : q.yes;
       const fb = h('p.its-feedback', { 'aria-live': 'polite' });
@@ -355,9 +404,13 @@
   S.screens.freemix = (el, arg) => {
     const sl = S.slice;
     const p = A.player('free');
+    // Tempo changes restart playback only once the slider settles, so each step doesn't make a new set of parts.
+    let tempoTimer = 0;
+    ui.onLeave(() => { clearTimeout(tempoTimer); p.dispose(); });
     const body = h('div.its-free');
     const songs = S.host.songs.list();
     function openSession(sess) {
+      clearTimeout(tempoTimer);
       S.clear(body);
       const isCity = sess.kind === 'city-copy';
       const names = isCity ? Object.keys(sess.mix.channels) : ['vox', 'gtr', 'bass', 'drums'];
@@ -371,17 +424,21 @@
         origNote.textContent = 'Original city song “' + sess.source.songTitle + '”: fingerprint ' + now.slice(0, 8) + (now === sess.source.songHash ? ' — unchanged ✓' : ' — differs from when this copy was made (edited in the city since).');
         origNote.dataset.same = String(now === sess.source.songHash);
       };
-      const tempo = isCity ? ui.slider({ key: 'copy.bpm', label: 'Tempo of this copy', min: 60, max: 140, step: 1, value: sess.song.bpm, fmt: (v) => v + ' BPM', onInput: (v) => { sess.song.bpm = v; if (p.playing) play(); checkOriginal(); } }) : null;
-      const play = () => p.play((ctx, t0) => Object.assign(S.mixer.sessionGraph(sess)(ctx, t0), { free: true }));
+      const tempo = isCity ? ui.slider({ key: 'copy.bpm', label: 'Tempo of this copy', min: 60, max: 140, step: 1, value: sess.song.bpm, fmt: (v) => v + ' BPM', onInput: (v) => {
+        sess.song.bpm = v; checkOriginal();
+        clearTimeout(tempoTimer); tempoTimer = setTimeout(() => { if (p.playing) play(); }, 350);
+      } }) : null;
+      const play = () => p.play((ctx, t0) => Object.assign(S.mixer.sessionGraph(Object.assign({}, sess, { mix }))(ctx, t0), { free: true }));
       const title = h('input', { type: 'text', value: sess.title, maxlength: 60, 'aria-label': 'Session title', id: 'its-free-title' });
       const saveIt = async () => {
         sess.title = title.value.slice(0, 60) || 'Untitled session';
         sess.updatedAt = Date.now();
         sess.mix = S.save.checkMix(mix);
-        const i = sl.sessions.findIndex((x) => x.id === sess.id);
-        if (i >= 0) sl.sessions[i] = sess; else sl.sessions.unshift(sess);
+        if (!(await S.keepSession(sess))) { status.textContent = S.LIBRARY_FULL; return; }
         const r = await S.persist();
         status.textContent = r && r.ok ? '✓ Session version saved (storage confirmed).' : 'Not saved to storage: ' + ((r && r.reason) || 'unknown');
+        const libNote = save.libraryNote(sl);
+        if (libNote) { status.textContent += ' ' + libNote; ui.toast(libNote, 'warn'); }
         checkOriginal();
       };
       body.append(
@@ -395,15 +452,15 @@
         status);
       checkOriginal();
     }
-    function newCityCopy(songId) {
+    async function newCityCopy(songId) {
       const song = S.host.songs.get(songId);
       const meta = songs.find((s) => s.id === songId);
       const now = Date.now();
       const stems = S.host.songs.stems(song);
       const sess = { id: S.util.uid('copy'), kind: 'city-copy', title: meta.title + ' (studio version)', createdAt: now, updatedAt: now,
         source: { songId, songTitle: meta.title, songHash: S.host.songs.hash(song) }, song, mix: S.mixer.defaultMix(stems.list.map((x) => x.name)) };
-      sl.sessions.unshift(sess);
-      S.persist().then((r) => { if (r && r.ok) ui.toast('Made a separate session version of “' + meta.title + '”.'); });
+      // Kept only when "Save session version" is pressed, so trying songs never fills the library.
+      ui.toast('Opened a separate session version of “' + meta.title + '”. Press Save session version to keep it.');
       openSession(sess);
     }
     function newBand() {
@@ -420,6 +477,6 @@
       h('div.its-scene-wrap', ui.scene('control')), h('h1', 'Free mix'),
       h('p', 'Ungraded. Nothing to pass — just mix. Listening volume (top bar) never changes the mix.'),
       body, ui.backNav()));
-    if (arg && arg.session) { const s = sl.sessions.find((x) => x.id === arg.session); if (s) openSession(S.util.clone(s)); }
+    if (arg && arg.session) { const s = sl.sessions.find((x) => x.id === arg.session); if (s && !missingSong(s)) openSession(S.util.clone(s)); }
   };
 })(globalThis.RC || (globalThis.RC = {}));

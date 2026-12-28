@@ -12,8 +12,9 @@
     const c = mix.channels;
     const v = c.vox; const g = c.gtr;
     const out = [];
-    const upFront = v.gain - g.gain >= 0 || Math.abs(v.pan - g.pan) >= 0.5 || (g.eqGain <= -3 && (g.eqFreq === 1000 || g.eqFreq === 2000));
-    out.push({ ok: upFront, text: upFront ? 'Voice up front: the vocal cuts through the guitar.' : 'Voice up front: the guitar is covering the vocal — use level, pan or EQ.' });
+    const heard = !v.mute && v.gain >= -15;
+    const upFront = heard && (v.gain - g.gain >= 0 || Math.abs(v.pan - g.pan) >= 0.5 || (g.eqGain <= -3 && (g.eqFreq === 1000 || g.eqFreq === 2000)));
+    out.push({ ok: upFront, text: upFront ? 'Voice up front: the vocal cuts through the guitar.' : !heard ? 'Voice up front: the vocal is muted or very quiet.' : 'Voice up front: the guitar is covering the vocal — use level, pan or EQ.' });
     const space = v.rev > 0.05 || v.echo > 0.05;
     const drowned = v.rev > 0.6 || (v.echo > 0.5 && mix.echo.feedback > 0.6);
     out.push({ ok: space && !drowned, text: !space ? 'A bit of space: send some reverb or echo to the vocal.' : drowned ? 'A bit of space: that\'s a lot — the vocal is getting washed out.' : 'A bit of space: there\'s air around the voice without drowning it.', drowned });
@@ -24,6 +25,27 @@
     return { ok: out.every((x) => x.ok), list: out };
   };
   S.finaleMixCheck = finaleMixCheck;
+
+  // The Finale's kept in-progress record (jobs.finale.data.wip): read it back only if it is for this attempt
+  // and every part is one this build can show. Anything else is ignored and the Finale starts fresh.
+  const FIN_DIST = [0.1, 0.25, 0.5, 1, 2];
+  const FIN_ANGLES = [0, 45, 90, 180];
+  const FIN_FIT = { mic: ['pre1in'], pre1: ['rec1', 'spk'], cueA: ['hp'] };
+  const isRec = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const snapOk = (o) => isRec(o) && FIN_DIST.includes(o.dist) && FIN_ANGLES.includes(o.angle) && typeof o.ac === 'boolean';
+  const connsOk = (c) => isRec(c) && Object.entries(c).every(([o, i]) => Object.prototype.hasOwnProperty.call(FIN_FIT, o) && FIN_FIT[o].includes(i)) &&
+    new Set(Object.values(c)).size === Object.keys(c).length;
+  const readFinaleWip = (wip, attempt, sessions) => {
+    if (!isRec(wip) || wip.plays !== attempt || !snapOk(wip.take) || !snapOk(wip.captured) || !connsOk(wip.conns) || !isRec(wip.mix) || !isRec(wip.mix.channels)) return null;
+    return {
+      take: { dist: wip.take.dist, angle: wip.take.angle, ac: wip.take.ac },
+      captured: { dist: wip.captured.dist, angle: wip.captured.angle, ac: wip.captured.ac },
+      conns: Object.assign({}, wip.conns),
+      mix: S.save.checkMix(wip.mix),
+      saved: typeof wip.saved === 'string' && (sessions || []).some((x) => x && x.id === wip.saved) ? wip.saved : null,
+    };
+  };
+  S.finaleReadWip = readFinaleWip;
 
   S.defineJob({
     id: 'finale', room: 'control', artist: 'mara', title: 'The Session Finale', scene: true,
@@ -47,6 +69,8 @@
     ],
     learned: ['A session runs **room → patch → take → mix**.', 'Problems fixed early don\'t need fixing later.', 'A finished mix is saved with its **own settings**, so it plays back exactly the same.'],
     thanks: 'That\'s my single. I\'m going to play it all the way home.',
+    // Wrapping the session ends the attempt, so its kept in-progress record goes.
+    onFinish(api) { if (api._finaleDone) api._finaleDone(); },
     mount(api) {
       const take = { dist: 1, angle: 90, ac: true };
       let captured = null;
@@ -68,11 +92,44 @@
       const FN_GOAL = { room: 'prep', patch: 'patch', take: 'take', mix: 'mix', lib: 'save' };
       const FN_NAME = { room: 'the live room', patch: 'the patch', take: 'the take', mix: 'the mix', lib: 'the library' };
       const MX = 70; const MIC_Y = 214;
-      const DIST = [0.1, 0.25, 0.5, 1, 2];
+      const DIST = FIN_DIST;
       const DIST_X = { 0.1: 40, 0.25: 60, 0.5: 90, 1: 136, 2: 204 }; // stand distance from Mara, in picture px
-      const ANGLES = [0, 45, 90, 180];
+      const ANGLES = FIN_ANGLES;
       const CORDS = [['mic', 'pre1in', 'MIC', 'PRE IN'], ['pre1', 'rec1', 'PRE OUT', 'REC IN'], ['cueA', 'hp', 'CUE A', 'PHONES']];
       const CH = [['vox', 'VOX'], ['gtr', 'GTR'], ['bass', 'BASS'], ['drums', 'DRM']];
+
+      // ---------- a refresh keeps the take ----------
+      // Once a take is recorded, the session so far (room, patch, take, mix and a saved mix) is kept in this
+      // job's own save record (jobs.finale.data.wip, an extra field older versions simply carry along) and put
+      // back the next time the Finale opens in the same attempt. Wrapping the session clears it.
+      const sl = S.slice;
+      const attempt = (api.rec && api.rec.plays) || 0;
+      const back = readFinaleWip(sl.jobs.finale && isRec(sl.jobs.finale.data) ? sl.jobs.finale.data.wip : null, attempt, sl.sessions);
+      const restored = Boolean(back);
+      if (back) {
+        Object.assign(take, back.take);
+        captured = back.captured;
+        lastPatch = back.conns;
+        CH.forEach(([id]) => { if (back.mix.channels[id]) Object.assign(mix.channels[id], back.mix.channels[id]); });
+        Object.assign(mix.reverb, back.mix.reverb); Object.assign(mix.echo, back.mix.echo);
+        mix.comp = back.mix.comp; mix.master = back.mix.master;
+        if (back.saved) api.data.saved = back.saved;
+      }
+      let finaleDone = false; let wipTimer = 0;
+      const stashWip = () => {
+        if (finaleDone || !captured) return false;
+        const j = sl.jobs.finale || (sl.jobs.finale = { done: 0, plays: attempt, last: 0, data: {} });
+        j.data = Object.assign({}, j.data, { wip: { plays: attempt, take: Object.assign({}, take), captured: Object.assign({}, captured), conns: Object.assign({}, lastPatch), mix: S.util.clone(mix), saved: api.data.saved || null, at: Date.now() } });
+        return true;
+      };
+      const keepWip = () => { clearTimeout(wipTimer); wipTimer = 0; if (stashWip()) S.persist(); };
+      const wipSoon = () => { if (finaleDone || !captured) return; clearTimeout(wipTimer); wipTimer = setTimeout(keepWip, 1500); };
+      api._finaleDone = () => {
+        finaleDone = true; clearTimeout(wipTimer); wipTimer = 0;
+        delete api.data.wip;
+        if (sl.jobs.finale && isRec(sl.jobs.finale.data)) delete sl.jobs.finale.data.wip;
+      };
+      ui.onLeave(() => { if (wipTimer) keepWip(); });
       const look = Object.assign({}, S.PEOPLE.mara.look, { accessory: 'headphones' });
       const stage = S.svg(`<svg class="its-w-stage its-fn" viewBox="0 0 900 330" role="application" tabindex="0" aria-label="The whole session, from the live room to your library. Left and right arrows walk between the live room, the patch bay, the recorder, the desk and the library; Enter picks up the controls there. In the live room, drag the mic stand closer or farther, tap the mic to turn it, and tap the air conditioner to switch it.">
         <rect width="900" height="330" fill="#2E2A55"/><rect y="300" width="900" height="30" fill="#4A3B5E"/>
@@ -167,7 +224,7 @@
         if (now !== prepWas && prepWas) say({ ok: 'That\'s me: clear, close and quiet. Patch me in!', far: 'I sound far away, like I\'m singing down a hallway.', close: 'Whoa, my voice is all boomy that close.', turned: 'Is the mic even pointing at me? I sound dull.', hum: 'Can you hear that hum? I think it\'s the air conditioner.' }[now]);
         prepWas = now;
         if (p.graph && p.graph.prep) p.play(prepBuild);
-        drawPic(); unlock();
+        drawPic(); unlock(); wipSoon();
       };
       const prepBuild = (ctx, t0) => Object.assign(mixer().graph([{ name: 'vox', key: 'mara', fn: A.lib.mara, pre: { mic: { dist: take.dist, angle: take.angle }, noise: take.ac } }], { channels: { vox: mixer().defaultChannel() }, reverb: mix.reverb, echo: mix.echo, comp: null, master: 0 })(ctx, t0), { prep: true });
       const distSeg = ui.seg('Mic distance', DIST.map((d) => ({ value: d, label: d + ' m' })), take.dist, (v) => { take.dist = v; prepCheck(); });
@@ -181,16 +238,18 @@
       const bay = kit.patchBay({
         outs: [{ id: 'mic', label: 'Mara\'s mic OUT', type: 'mic' }, { id: 'pre1', label: 'Preamp 1 OUT', type: 'line' }, { id: 'cueA', label: 'Cue send A OUT', type: 'cue' }],
         ins: [{ id: 'pre1in', label: 'Preamp 1 IN', type: 'mic' }, { id: 'rec1', label: 'Recorder IN 1', type: 'line' }, { id: 'hp', label: 'Headphone amp IN', type: 'cue' }, { id: 'spk', label: 'Control-room speakers IN', type: 'line' }],
-        onChange(c) {
-          const ok = c.mic === 'pre1in' && c.pre1 === 'rec1' && c.cueA === 'hp';
-          if (ok && !api.met('patch')) say('I can hear myself in the headphones. Ready when you are!');
-          else if (c.cueA !== 'hp' && lastPatch.cueA === 'hp') say('Hey, my headphones went quiet.');
-          lastPatch = Object.assign({}, c);
-          api.goal('patch', ok);
-          patchFb.textContent = ok ? '✓ Mic → preamp → recorder, and Mara hears herself in her headphones.' : '';
-          drawPic(); unlock();
-        },
+        conns: lastPatch,
+        onChange: (c) => patchCheck(c),
       });
+      function patchCheck(c, quiet) {
+        const ok = c.mic === 'pre1in' && c.pre1 === 'rec1' && c.cueA === 'hp';
+        if (!quiet && ok && !api.met('patch')) say('I can hear myself in the headphones. Ready when you are!');
+        else if (!quiet && c.cueA !== 'hp' && lastPatch.cueA === 'hp') say('Hey, my headphones went quiet.');
+        lastPatch = Object.assign({}, c);
+        api.goal('patch', ok);
+        patchFb.textContent = ok ? '✓ Mic → preamp → recorder, and Mara hears herself in her headphones.' : '';
+        drawPic(); unlock(); wipSoon();
+      }
       const s2 = step(2, 'Patch the session', [bay.el, patchFb]);
 
       // 3 — take
@@ -219,6 +278,7 @@
           takeFb.textContent = 'Take recorded (' + snap.dist + ' m, ' + snap.angle + '°, ' + (snap.ac ? 'hum on the take!' : 'clean') + '). You can record it again before mixing.' + (snap.ac ? ' The hum is now part of this take.' : '');
           say(snap.ac ? 'Was that hum on my take? Let\'s fix the room and go again.' : 'How was that? It felt good. Let\'s mix it!');
           drawPic(); unlock();
+          keepWip(); // the take is kept the moment it is recorded, so a refresh can't lose it
         } });
       };
       const s3 = step(3, 'Record the take', [h('div.row', h('button.btn.primary', { type: 'button', id: 'its-fin-capture', onclick: capture }, '⏺ Count in and record')), takeFb]);
@@ -236,7 +296,7 @@
         const now = r.ok ? 'ok' : bad === 1 && r.list[1].drowned ? 'wet' : String(bad);
         if (now !== mixWas && mixWas && captured) say({ ok: 'Yes! My voice is up front, there\'s a little space, and the band\'s all there. Save it!', 0: 'I can\'t hear myself over the guitar.', 1: 'My voice sounds a bit dry and bare.', wet: 'I sound like I\'m singing in a swimming pool.', 2: 'Where did the band go?', 3: 'That\'s so squashed it doesn\'t sound like me.' }[now]);
         mixWas = now;
-        drawPic(); unlock();
+        drawPic(); unlock(); wipSoon();
       };
       const s4 = step(4, 'Mix it', [
         h('div.row', h('button.btn.listen', { type: 'button', id: 'its-fin-playmix', onclick: () => { libPlaying = null; p.play((ctx, t0) => Object.assign(mixer().graph(stems(), mix)(ctx, t0), { mixing: true })); } }, '▶ Play the mix (loops)'), h('button.btn.small', { type: 'button', onclick: () => p.stop() }, '■ Stop')),
@@ -266,11 +326,13 @@
         saving = true;
         const now = Date.now();
         const sess = { id: S.util.uid('fin'), kind: 'finale', title: (title.value || 'My mix').slice(0, 60), createdAt: now, updatedAt: now, source: null, song: null, mix: S.save.checkMix(S.util.clone(mix)), take: { mic: { dist: captured.dist, angle: captured.angle }, noise: captured.ac } };
-        S.slice.sessions.unshift(sess);
-        S.slice.sessions = S.slice.sessions.slice(0, 40);
+        if (!(await S.keepSession(sess))) { saving = false; saveFb.textContent = S.LIBRARY_FULL; return; }
         api.data.saved = sess.id;
+        stashWip();
         const r = await S.persist();
         saveFb.textContent = r && r.ok ? '✓ Saved to your library (storage confirmed the write).' : 'Saved in this tab, but storage did not confirm the write: ' + ((r && r.reason) || 'unknown') + '.';
+        const libNote = S.save.libraryNote(S.slice);
+        if (libNote) { saveFb.textContent += ' ' + libNote; ui.toast(libNote, 'warn'); }
         saving = false;
         api.goal('save');
         say('It\'s in the library? Play it for me!');
@@ -316,11 +378,12 @@
       const toSvg = (e) => { const pt = stage.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; return pt.matrixTransform(stage.getScreenCTM().inverse()); };
       const setDist = (d) => { if (d === take.dist) return; take.dist = d; distSeg.set(d); prepCheck(); };
       const nearestDist = (x) => DIST.reduce((best, d) => (Math.abs(MX + DIST_X[d] - x) < Math.abs(MX + DIST_X[best] - x) ? d : best), DIST[0]);
+      let grab = 0; // where on the stand it was taken hold of
       stage.addEventListener('touchstart', (e) => { if (drag || (e.target.closest && e.target.closest('.fn-stand'))) e.preventDefault(); }, { passive: false });
       stage.addEventListener('pointerdown', (e) => {
         if (e.button > 0) return; // right-click or pen barrel never starts a drag
         if (drag || !e.target.closest('.fn-stand')) return;
-        drag = true; dragId = e.pointerId; dragged = false; downMic = Boolean(e.target.closest('.fn-mic')); downX = e.clientX;
+        drag = true; dragId = e.pointerId; dragged = false; downMic = Boolean(e.target.closest('.fn-mic')); downX = e.clientX; grab = toSvg(e).x - (MX + DIST_X[take.dist]);
         if (at !== 'room') goTo('room'); // the stand's controls live in the room
         stage.classList.add('dragging');
         try { stage.setPointerCapture(e.pointerId); } catch (err) { /* capture is optional */ }
@@ -329,7 +392,8 @@
       stage.addEventListener('pointermove', (e) => {
         if (!drag || e.pointerId !== dragId) return;
         if (Math.abs(e.clientX - downX) > 6) dragged = true; // a slide, even within one snap zone, is not a tap
-        const d = nearestDist(toSvg(e).x);
+        if (!dragged) return; // a tap turns the mic; it never moves the stand
+        const d = nearestDist(toSvg(e).x - grab);
         if (d !== take.dist) setDist(d);
       });
       const endDrag = (e) => {
@@ -405,8 +469,20 @@
         h('div.its-w-stagewrap', stage),
         h('div.row.its-w-controls', benny),
         stationBar, bennyBox, panel));
+      if (restored) {
+        patchCheck(lastPatch, true);
+        api.goal('take');
+        takeFb.textContent = 'Your take from before is still here (' + captured.dist + ' m, ' + captured.angle + '°, ' + (captured.ac ? 'hum on the take' : 'clean') + '). You can record it again before mixing.';
+        mixCheck();
+        if (api.data.saved) api.goal('save');
+      }
       prepCheck(); renderLib();
-      goTo('room'); unlock();
+      if (restored) {
+        ['prep', 'patch', 'take'].forEach((g) => { if (api.met(g)) walked.add(g); });
+        goTo(FN_ST.filter(isOpen).pop());
+        say('Welcome back! My take is still on the recorder, and your settings are where you left them.');
+      } else goTo('room');
+      unlock();
       api._mixCheck = mixCheck;
       const obs = new MutationObserver(() => { if (!s4.hidden && captured && !s4.dataset.init) { s4.dataset.init = '1'; mixCheck(); } });
       obs.observe(s4, { attributes: true });

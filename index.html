@@ -17,15 +17,15 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; }
   body { background: var(--paper); color: var(--ink); font-family: 'Atkinson Hyperlegible', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 17px; line-height: 1.5; }
-  .h-banner { background: #1B1838; color: #FFD166; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.78rem; padding: 6px 16px; display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
+  .h-banner { background: #1B1838; color: #FFD166; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8rem; padding: 6px 16px; display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
   .h-stale { background: #D42A7C; color: #fff; padding: 10px 16px; font-weight: 700; }
-  .h-stale button { margin-left: 8px; }
-  #h-app > section { max-width: 1000px; margin: 0 auto; padding: 16px; }
+  .h-stale .btn.small { margin: 6px 8px 0 0; min-height: 44px; }
+  #h-app > section, #h-app > main { max-width: 1000px; margin: 0 auto; padding: 16px; }
   .h-card { background: var(--card); border: 2px solid var(--ink); border-radius: 8px; padding: 14px; box-shadow: 4px 4px 0 var(--ink); margin: 14px 0; }
   .h-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
   .h-row label { display: block; margin: 4px 0; }
   .h-who { gap: 16px; }
-  .h-eyebrow { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink-2); margin: 0; }
+  .h-eyebrow { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--ink-2); margin: 0; }
   .h-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 16px 0; }
   .h-place { display: flex; flex-direction: column; gap: 4px; text-align: left; border: 2px solid var(--ink); border-radius: 8px; background: var(--card); color: var(--ink); padding: 14px; min-height: 90px; box-shadow: 3px 3px 0 var(--ink); font: inherit; cursor: pointer; }
   .h-place:disabled { opacity: 0.55; cursor: default; box-shadow: none; }
@@ -47,7 +47,7 @@
   .h-prev { background: #D3DCFA; border: 2px solid var(--ink); border-radius: 8px; padding: 6px; }
   .small { font-size: 0.88rem; }
   .h-profile:empty { display: none; }
-  .h-profile { position: fixed; left: 10px; bottom: 8px; z-index: 40; font: 700 0.75rem ui-monospace, Menlo, Consolas, monospace; background: #1B1838; color: #FFD166; padding: 2px 8px; border-radius: 4px; }
+  .h-profile { position: fixed; left: 10px; bottom: 8px; z-index: 40; font: 700 0.8rem ui-monospace, Menlo, Consolas, monospace; background: #1B1838; color: #FFD166; padding: 2px 8px; border-radius: 4px; }
   .h-home { max-width: 960px; margin: 0 auto; padding: 16px; }
   .h-hero { text-align: center; padding: 18px 0 6px; }
   .h-logo { font-family: 'Arial Black', Impact, system-ui, sans-serif; font-size: clamp(2.2rem, 9vw, 3.8rem); line-height: 1; margin: 0; display: flex; gap: 0.2em; justify-content: center; flex-wrap: wrap; }
@@ -70,6 +70,17 @@
   .h-fields .h-row { grid-column: 1 / -1; }
   .h-field { display: flex; flex-direction: column; gap: 2px; font-weight: 700; font-size: 0.9rem; }
   .h-field input, .h-field select { width: 100%; }
+  /* A short screen (a phone held sideways, a small phone upright): the first page keeps Start in view. */
+  @media (max-height: 520px) and (orientation: landscape) {
+    .h-create { padding: 6px 16px; }
+    .h-create .h-hero { padding: 0; } .h-create .h-logo { font-size: 1.7rem; } .h-create .h-tag { display: none; }
+    .h-create .h-card { padding: 8px 12px; margin: 6px 0; } .h-create .h-card h1 { font-size: 1.2rem; margin: 0; } .h-create .h-card > p { margin: 2px 0; }
+    .h-create .h-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); } .h-create .h-fields .h-row { margin: 2px 0; }
+  }
+  @media (max-width: 480px) {
+    .h-create .h-hero { padding: 4px 0 0; } .h-create .h-card h1 { font-size: 1.4rem; margin: 0; }
+    .h-create .h-charform { justify-content: center; } .h-create .h-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); flex-basis: 100%; }
+  }
   .h-foot { text-align: center; font-size: 0.8rem; color: var(--ink-2); margin: 20px 0 8px; }
   .h-tools { background: var(--card); border: 2px dashed var(--line); border-radius: 8px; padding: 8px 12px; margin: 14px 0; }
   .h-tools summary { cursor: pointer; font-weight: 700; }
@@ -77,8 +88,8 @@
 </style>
 </head>
 <body>
-<span id="h-profile" class="h-profile"></span>
-<div class="h-stale" id="h-stale" hidden role="alert">This tab is out of date: newer progress was saved in another tab. Nothing from this tab will overwrite it. <button class="btn small" onclick="location.reload()">Reload this tab</button></div>
+<footer><span id="h-profile" class="h-profile"></span></footer>
+<div class="h-stale" id="h-stale" hidden role="alert">This tab is out of date: newer progress was saved in another tab, so this one can’t save. Loading it leaves behind what only this tab has.<br><button class="btn small" id="h-stale-keep" type="button" onclick="RC.harness.downloadThisTab()">⬇ Download this tab’s version</button> <button class="btn small" id="h-stale-load" type="button" onclick="location.reload()">Load the newer progress</button></div>
 <div id="h-app"></div>
 <div id="h-toasts" aria-live="polite"></div>
 <noscript><p style="padding:16px">In the Studio needs JavaScript.</p></noscript>
@@ -95,7 +106,11 @@
 <script src="studio/12-jobs-control.js"></script>
 <script src="studio/13-jobs-lab.js"></script>
 <script src="studio/14-job-finale.js"></script>
+<script src="studio/15-job-phase.js"></script>
 <script src="studio/20-studio-extras.js"></script>
+<script src="studio/16-console8.js"></script>
+<script src="studio/17-effects-bundle.js"></script>
+<script src="studio/18-effects-rack.js"></script>
 <script src="harness/harness.js"></script>
 <script>
   // Offline support when served over http(s); opening index.html directly works without it.

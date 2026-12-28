@@ -8,9 +8,11 @@
   const S = RC.studio;
   const { clone, clamp } = S.util;
 
-  S.JOB_IDS = ['first', 'where', 'cable', 'mic', 'room', 'hotline', 'taketwo', 'reverb', 'echo', 'flange', 'comp', 'makeroom', 'finale'];
+  S.JOB_IDS = ['first', 'where', 'cable', 'mic', 'room', 'hotline', 'taketwo', 'reverb', 'echo', 'flange', 'comp', 'makeroom', 'finale', 'phase'];
   // The twelve listed activities (the first session is the opening job before them).
-  S.ACTIVITY_IDS = S.JOB_IDS.filter((id) => id !== 'first');
+  // 'phase' (added 2026-12-18, section F) is a bonus job: playable and rewarded
+  // like any job, but not counted toward the twelve-activity cap/rank design.
+  S.ACTIVITY_IDS = S.JOB_IDS.filter((id) => id !== 'first' && id !== 'phase');
 
   S.REWARDS = {
     'wear.headphones': { kind: 'wearable', slot: 'head', name: 'Engineer headphones', from: 'First session: "I can\'t hear myself"' },
@@ -84,11 +86,12 @@
     comp: ['decor.cassettes', 'egg.squeeze'],
     makeroom: ['decor.panel'],
     finale: ['wear.jacket', 'decor.goldrecord'],
+    phase: [], // bonus job (section F): completion is its own reward, no item
   };
 
   const LOUNGE_SPOTS = ['wall-left', 'wall-right', 'shelf-top', 'desk', 'floor', 'window'];
   S.LOUNGE_SPOTS = LOUNGE_SPOTS;
-  const SESSION_KINDS = ['city-copy', 'finale', 'freemix'];
+  const SESSION_KINDS = ['city-copy', 'finale', 'freemix', 'console8'];
   const MAX_SESSIONS = 40;
 
   const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -109,18 +112,48 @@
     settings: { listenVolume: 0.8, assist: false, sfx: true },
   });
 
+  // What this version cannot read (a job, an item or a mix made by another version, or a damaged entry) is never dropped:
+  // it is kept in slice.unread, saved along with the rest, and offered again to every version that opens the save.
+  const KNOWN = ['v', 'createdAt', 'updatedAt', 'jobs', 'awards', 'flags', 'decor', 'sessions', 'golden', 'settings', 'unread'];
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const put = (o, k, v) => Object.defineProperty(o, k, { value: clone(v), enumerable: true, configurable: true, writable: true });
+  // Puts the kept entries back beside the readable ones, so that this version may try them. A readable one always wins.
+  const withUnread = (raw) => {
+    const kept = raw.unread;
+    if (!isObj(kept)) return raw;
+    const out = Object.assign({}, raw);
+    for (const part of ['jobs', 'awards', 'flags', 'decor', 'settings']) {
+      if (!isObj(kept[part]) || (raw[part] !== undefined && !isObj(raw[part]))) continue;
+      out[part] = Object.assign({}, raw[part]);
+      for (const [k, v] of Object.entries(kept[part])) if (!own(out[part], k)) put(out[part], k, v);
+    }
+    if (Array.isArray(kept.sessions)) out.sessions = (Array.isArray(raw.sessions) ? raw.sessions : []).concat(kept.sessions);
+    if (isObj(kept.other)) for (const [k, v] of Object.entries(kept.other)) if (!own(out, k)) put(out, k, v);
+    return out;
+  };
+  const countUnread = (u) => !isObj(u) ? 0 : ['jobs', 'awards', 'flags', 'decor', 'settings', 'other'].reduce((n, p) => n + (isObj(u[p]) ? Object.keys(u[p]).length : 0), Array.isArray(u.sessions) ? u.sessions.length : 0);
+
   // Validate and repair a slice. Never upgrades a slice from a newer venue version.
   save.check = (raw) => {
     if (!isObj(raw)) return { ok: false, error: 'The studio part of this save is missing or not readable.' };
     if (!Number.isInteger(raw.v) || raw.v < 1) return { ok: false, error: 'The studio save has no version number.' };
     if (raw.v > S.SAVE_V) return { ok: false, newer: true, error: 'This studio save comes from a newer version of In the Studio (save v' + raw.v + '). This build reads up to v' + S.SAVE_V + '.' };
+    const before = countUnread(raw.unread);
+    raw = withUnread(raw);
     const out = save.empty();
     const problems = [];
+    const unread = {};
+    const keep = (part, id, v) => { if (v !== undefined) put(unread[part] = unread[part] || {}, id, v); };
+    const keepSession = (s) => {
+      const text = JSON.stringify(s);
+      if (![].concat(unread.sessions || [], out.sessions).some((x) => JSON.stringify(x) === text)) (unread.sessions = unread.sessions || []).push(clone(s));
+    };
+    for (const [k, v] of Object.entries(raw)) if (!KNOWN.includes(k)) keep('other', k, v);
     out.createdAt = isTs(raw.createdAt) ? raw.createdAt : out.createdAt;
     out.updatedAt = isTs(raw.updatedAt) ? raw.updatedAt : out.updatedAt;
     if (isObj(raw.jobs)) {
       for (const [id, j] of Object.entries(raw.jobs)) {
-        if (!S.JOB_IDS.includes(id) || !isObj(j)) { problems.push('job ' + id); continue; }
+        if (!S.JOB_IDS.includes(id) || !isObj(j)) { problems.push('job ' + id); keep('jobs', id, j); continue; }
         out.jobs[id] = {
           done: isTs(j.done) ? j.done : 0,
           plays: Number.isInteger(j.plays) && j.plays >= 0 ? j.plays : 0,
@@ -131,20 +164,31 @@
     } else if (raw.jobs !== undefined) problems.push('jobs');
     const validAward = (id) => Boolean(S.REWARDS[id]) || /^(egg|hatch|rare)\.(reverb|echo|flange|squeeze|patch)$/.test(id);
     if (isObj(raw.awards)) {
-      for (const [id, ts] of Object.entries(raw.awards)) { if (validAward(id) && isTs(ts)) out.awards[id] = ts; else problems.push('award ' + id); }
+      for (const [id, ts] of Object.entries(raw.awards)) { if (validAward(id) && isTs(ts)) out.awards[id] = ts; else { problems.push('award ' + id); keep('awards', id, ts); } }
     }
     if (isObj(raw.flags)) {
-      for (const [id, ts] of Object.entries(raw.flags)) { if (/^[a-z]+:[a-z0-9-]+$/.test(id) && isTs(ts)) out.flags[id] = ts; else problems.push('flag ' + id); }
+      for (const [id, ts] of Object.entries(raw.flags)) { if (/^[a-z]+:[a-z0-9-]+$/.test(id) && isTs(ts)) out.flags[id] = ts; else { problems.push('flag ' + id); keep('flags', id, ts); } }
     }
     if (isObj(raw.decor)) {
       for (const [spot, id] of Object.entries(raw.decor)) {
-        if (LOUNGE_SPOTS.includes(spot) && S.REWARDS[id] && S.REWARDS[id].kind === 'decor' && out.awards[id]) out.decor[spot] = id; else problems.push('decor ' + spot);
+        if (LOUNGE_SPOTS.includes(spot) && S.REWARDS[id] && S.REWARDS[id].kind === 'decor' && out.awards[id]) out.decor[spot] = id; else { problems.push('decor ' + spot); keep('decor', spot, id); }
       }
     }
     if (Array.isArray(raw.sessions)) {
       const seen = new Set();
-      raw.sessions.slice(0, MAX_SESSIONS).forEach((s) => {
-        if (!isObj(s) || !isStr(s.id, 80) || seen.has(s.id) || !SESSION_KINDS.includes(s.kind) || !isStr(s.title, 80) || !isObj(s.mix)) { problems.push('session'); return; }
+      // Loading never trims: a save that holds more than the limit keeps every session. Only adding is limited (save.addSession).
+      raw.sessions.forEach((s) => {
+        // console8 sessions carry their own payload (track sources, rack); the
+        // generic branch below would drop it, so delegate to the console module.
+        // Fail closed when the module is not loaded (e.g. plain-Node test context).
+        if (isObj(s) && s.kind === 'console8') {
+          const v = (S.console8 && S.console8.validateSession) ? S.console8.validateSession(s) : { ok: false };
+          if (!v.ok || seen.has(v.session.id)) { problems.push('session'); keepSession(s); return; }
+          seen.add(v.session.id);
+          out.sessions.push(v.session);
+          return;
+        }
+        if (!isObj(s) || !isStr(s.id, 80) || seen.has(s.id) || !SESSION_KINDS.includes(s.kind) || !isStr(s.title, 80) || !isObj(s.mix)) { problems.push('session'); keepSession(s); return; }
         seen.add(s.id);
         out.sessions.push({
           id: s.id, kind: s.kind, title: s.title,
@@ -166,7 +210,11 @@
       out.settings.assist = raw.settings.assist === true;
       out.settings.sfx = raw.settings.sfx !== false; // added in 0.7: older saves default to on
     }
-    return { ok: true, slice: out, problems };
+    if (isObj(raw.settings)) for (const [k, v] of Object.entries(raw.settings)) if (!own(out.settings, k)) keep('settings', k, v);
+    const now = countUnread(unread);
+    if (now) out.unread = unread;
+    // newlyKept: how many of them were not already kept when this save was opened (the player is told once).
+    return { ok: true, slice: out, problems, newlyKept: Math.max(0, now - before) };
   };
 
   const CH_KEYS = ['gain', 'pan', 'eqFreq', 'eqGain', 'rev', 'echo'];
@@ -186,9 +234,27 @@
     }
     if (isObj(m.reverb)) out.reverb = { decay: clamp(+m.reverb.decay || 1.2, 0.2, 8), predelay: clamp(+m.reverb.predelay || 0, 0, 0.2), damp: clamp(+m.reverb.damp || 0, 0, 1) };
     if (isObj(m.echo)) out.echo = { time: clamp(+m.echo.time || 0.35, 0.03, 1.5), feedback: clamp(+m.echo.feedback || 0, 0, 0.9) };
-    if (isObj(m.comp)) out.comp = { threshold: clamp(+m.comp.threshold || -20, -60, 0), ratio: clamp(+m.comp.ratio || 2, 1, 20), attack: clamp(+m.comp.attack || 0.01, 0, 1), release: clamp(+m.comp.release || 0.2, 0.01, 1) };
+    const set = (v, other) => (v !== null && v !== '' && Number.isFinite(+v) ? +v : other); // 0 is a setting, not a missing one
+    if (isObj(m.comp)) out.comp = { threshold: clamp(set(m.comp.threshold, -20), -60, 0), ratio: clamp(+m.comp.ratio || 2, 1, 20), attack: clamp(set(m.comp.attack, 0.01), 0, 1), release: clamp(+m.comp.release || 0.2, 0.01, 1) };
     out.master = clamp(+m.master || 0, -24, 6);
     return out;
+  };
+
+  // The one way a new session enters the library. Refuses when it is full; never drops an older one to make room.
+  save.MAX_SESSIONS = MAX_SESSIONS;
+  save.addSession = (slice, sess) => {
+    const i = slice.sessions.findIndex((x) => x.id === sess.id);
+    if (i >= 0) { slice.sessions[i] = clone(sess); return { ok: true, updated: true }; } // a copy: what is changed on screen later is not in the library until it is saved again
+    if (slice.sessions.length >= MAX_SESSIONS) return { ok: false, full: true };
+    slice.sessions.unshift(clone(sess));
+    return { ok: true, updated: false };
+  };
+  save.KIND_NAMES = { 'city-copy': 'session version of a city song', finale: 'Session Finale mix', freemix: 'free mix', console8: '8-track console session' };
+  // A short note for the player when the library is nearly full ('' when there is room).
+  save.NEARLY_FULL = MAX_SESSIONS - 5;
+  save.libraryNote = (slice) => {
+    const n = slice.sessions.length;
+    return n >= save.NEARLY_FULL ? 'Library nearly full: ' + n + ' of ' + MAX_SESSIONS + ' mixes. Remove one in the Lounge to make room for new ones.' : '';
   };
 
   save.has = (slice, id) => Boolean(slice.awards[id]);
