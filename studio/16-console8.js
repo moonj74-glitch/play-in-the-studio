@@ -544,7 +544,7 @@
     function stripUI(i) {
       const t = state.tracks[i];
       const key = trackKey(i);
-      const card = h('div.its-strip.its-c8-strip', { dataset: { track: key } }, h('h4', TRACK_LABEL(i)));
+      const card = h('div.its-strip.its-c8-strip', { role: 'group', 'aria-label': TRACK_LABEL(i), dataset: { track: key } }, h('h4', TRACK_LABEL(i)));
       const sel = h('select.its-c8-srcsel', { 'aria-label': TRACK_LABEL(i) + ' source', dataset: { srcsel: key } });
       sel.appendChild(h('option', { value: '' }, '— silent —'));
       LOOP_KEYS.forEach((k) => sel.appendChild(h('option', { value: 'loop:' + k }, '♪ ' + LOOPS[k].label)));
@@ -585,7 +585,7 @@
       RACK_ORDER.forEach((id) => {
         const def = RACK_DEFS.get(id);
         const p = rackParams(id);
-        const card = h('div.its-strip.its-c8-rackslot', { dataset: { rack: id } }, h('h4', def.label));
+        const card = h('div.its-strip.its-c8-rackslot', { role: 'group', 'aria-label': def.label, dataset: { rack: id } }, h('h4', def.label));
         card.appendChild(ui.check('On', p.on, (v) => { p.on = v; pushRack(id); }));
         def.controls.forEach((c) => {
           card.appendChild(ui.slider({ key: 'rack.' + id + '.' + c.key, label: c.label, min: c.min, max: c.max, step: c.step, value: p[c.key], fmt: c.fmt, onInput: (v) => { p[c.key] = v; pushRack(id); } }).el);
@@ -624,9 +624,15 @@
       if (stale()) return;
       if (!admitted) { saveStatus = S.LIBRARY_FULL; renderBody(); return; }
       editingId = sess.id;
-      editingTitle = title;
+      if (typedTitle({ value: editingTitle }) === title) editingTitle = title;
       const r = await S.persist();
       if (stale()) return;
+      if (r && r.ok && (typedTitle({ value: editingTitle }) !== title ||
+          JSON.stringify(C8.serialize(state)) !== JSON.stringify(payload))) {
+        saveStatus = '';
+        renderBody();
+        return;
+      }
       saveStatus = r && r.ok ? '✓ Saved “' + title + '” (storage confirmed).' + (kept ? ' “' + kept.title + '” is still in your library.' : '') : 'Not saved: ' + ((r && r.reason) || 'unknown');
       renderBody();
     }
@@ -644,7 +650,11 @@
         otherBtn.hidden = !o;
         otherBtn.textContent = !o ? '' : isNew() ? 'Rename “' + o.title + '” and save over it' : 'Save as a new session';
       };
-      titleInput.addEventListener('input', () => { editingTitle = titleInput.value; label(); });
+      titleInput.addEventListener('input', () => {
+        editingTitle = titleInput.value;
+        saveStatus = statusEl.textContent = '';
+        label();
+      });
       label();
       const list = h('div.its-c8-sessions', { id: 'its-c8-sessions' });
       const mine = S.slice.sessions.filter((s) => s.kind === 'console8');
@@ -665,6 +675,9 @@
     }
 
     function renderBody() {
+      const active = document.activeElement;
+      const controls = 'button, input, select';
+      const index = body.contains(active) ? Array.from(body.querySelectorAll(controls)).indexOf(active) : -1;
       clear(body);
       const grid = h('div.its-c8-strips');
       for (let i = 0; i < N_TRACKS; i++) grid.appendChild(stripUI(i));
@@ -672,6 +685,12 @@
       body.appendChild(busSection());
       body.appendChild(rackSection());
       body.appendChild(saveSection());
+      if (index >= 0) {
+        const next = active.dataset.c8Load
+          ? Array.from(body.querySelectorAll('[data-c8-load]')).find(b => b.dataset.c8Load === active.dataset.c8Load)
+          : body.querySelectorAll(controls)[index];
+        if (next) next.focus({ preventScroll: true });
+      }
     }
     rerender = renderBody;
     renderBody();

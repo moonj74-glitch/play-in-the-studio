@@ -352,6 +352,9 @@
     screenFns = new Set();
     screenCleanup.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
     screenCleanup = [];
+    // A stopped capture never calls its normal end handler.
+    const rec = root && root.querySelector('#its-rec');
+    if (rec) rec.classList.remove('on');
     ui.closeDialog();
   }
   ui.onLeave = (fn) => screenCleanup.push(fn);
@@ -838,7 +841,7 @@
     const rec = S.slice.jobs[id];
     const done = rec && rec.done;
     const locked = id !== 'first' && !firstDone;
-    return h('div.its-card' + (done ? '.done' : ''), { dataset: { job: id } },
+    return h('div.its-card' + (done ? '.done' : ''), { role: 'group', 'aria-label': def.title, dataset: { job: id } },
       h('div.its-card-top', h('span.its-chip', S.ROOMS[def.room].name), done ? h('span.its-done', '✓ ×' + rec.plays) : h('span.its-new', 'NEW')),
       h('h3', def.title),
       h('p.its-card-req', '“' + def.request + '”'),
@@ -958,8 +961,13 @@
       flag(fid) { if (S.save.flag(sl, fid)) { const got = S.save.settle(sl); ui.announceRewards(got); S.persist(); } },
       finish,
     };
+    const screen = S.current;
+    let finishing = false;
     function finish(extra) {
-      const screen = S.current;
+      if (finishing || S.current !== screen) return;
+      finishing = true;
+      wrapBtn.disabled = true;
+      floatWrap.hidden = true;
       A.stopAll();
       if (def.onFinish) def.onFinish(api);
       const before = S.save.rank(sl).index;
